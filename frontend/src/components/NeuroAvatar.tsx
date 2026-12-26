@@ -115,10 +115,10 @@ export function NeuroAvatar({
   }
 
   return (
-    <div className="flex shrink-0 select-none flex-col items-center gap-1">
+    <div className="flex shrink-0 select-none flex-col items-center gap-1.5">
       <div
         ref={stageRef}
-        className={`relative h-36 w-36 overflow-hidden border-2 bg-black transition-colors duration-300 sm:h-40 sm:w-40 ${theme.border}`}
+        className={`relative h-36 w-36 overflow-hidden border-[3px] bg-black transition-colors duration-300 sm:h-[152px] sm:w-[152px] ${theme.border}`}
       >
         <div className="animate-portrait-breathe relative h-full w-full">
           <img
@@ -141,7 +141,7 @@ export function NeuroAvatar({
         )}
       </div>
 
-      <span className={`font-pixel text-[8px] uppercase tracking-[0.16em] ${theme.text}`}>
+      <span className={`font-pixel text-[10px] uppercase tracking-[0.12em] ${theme.text}`}>
         {isThinking ? '···' : theme.label}
       </span>
     </div>

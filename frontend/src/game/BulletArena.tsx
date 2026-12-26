@@ -647,10 +647,10 @@ export function BulletArena({
       </div>
 
       {/* Timer bar */}
-      <div className="mb-1.5 h-1.5 w-full border border-zinc-700 bg-black">
+      <div className="mb-1.5 h-2 w-full border-2 border-zinc-600 bg-black">
         <div
           ref={progressRef}
-          className="h-full bg-amber-300"
+          className="pixel-bar-fill h-full bg-amber-300"
           style={{ width: '100%' }}
         />
       </div>

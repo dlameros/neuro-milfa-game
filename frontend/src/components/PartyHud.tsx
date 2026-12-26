@@ -14,7 +14,7 @@ export function PartyHud({
   const maxSympathy = Math.max(...ORDERED_IDS.map((id) => players[id].sympathy));
 
   return (
-    <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+    <div className="grid grid-cols-1 gap-3 lg:grid-cols-3">
       {ORDERED_IDS.map((id) => {
         const player = players[id];
         const accent = PLAYER_ACCENTS[id];
@@ -42,46 +42,46 @@ export function PartyHud({
             : isMe
               ? accent.heartHex
               : player.connected
-                ? `${accent.heartHex}80`
-                : '#27272a';
+                ? `${accent.heartHex}90`
+                : '#3f3f46';
 
         return (
           <div
             key={id}
             style={{ borderColor }}
-            className="relative flex flex-col gap-2 rounded-none border-2 bg-black px-3 py-2.5 transition-colors"
+            className="flex flex-col gap-2.5 rounded-none border-[3px] bg-black px-4 py-3 transition-colors"
           >
             {/* Header row */}
             <div className="flex items-center justify-between gap-2">
               <div className="flex min-w-0 items-center gap-2">
                 <span
-                  className="h-2 w-2 shrink-0"
+                  className="h-2.5 w-2.5 shrink-0"
                   style={{
-                    backgroundColor: player.connected ? accent.heartHex : '#3f3f46',
+                    backgroundColor: player.connected ? accent.heartHex : '#52525b',
                   }}
                   title={player.connected ? 'В сети' : 'Не в сети'}
                 />
                 <span
-                  className="font-pixel truncate text-[9px] uppercase tracking-wide text-white lg:text-[10px]"
+                  className="font-pixel truncate text-[12px] uppercase text-white"
                   title={player.name}
                 >
                   {player.name}
                 </span>
                 {isMe && (
                   <span
-                    className="font-pixel shrink-0 px-1 py-[2px] text-[7px] uppercase text-black"
+                    className="font-pixel shrink-0 px-1.5 py-0.5 text-[9px] uppercase text-black"
                     style={{ backgroundColor: accent.heartHex }}
                   >
                     ВЫ
                   </span>
                 )}
                 {isWinner ? (
-                  <span className="shrink-0 text-xs leading-none" title="Победитель">
+                  <span className="shrink-0 text-sm leading-none" title="Победитель">
                     💋
                   </span>
                 ) : (
                   isLeader && (
-                    <span className="shrink-0 text-xs leading-none text-amber-300" title="Лидер">
+                    <span className="shrink-0 text-sm leading-none text-amber-300" title="Лидер">
                       ★
                     </span>
                   )
@@ -90,7 +90,7 @@ export function PartyHud({
 
               {player.lastDelta !== null && (
                 <span
-                  className={`shrink-0 font-mono text-[11px] font-bold leading-none tabular-nums ${
+                  className={`shrink-0 text-[14px] font-bold leading-none tabular-nums ${
                     player.lastDelta > 0
                       ? 'text-emerald-400'
                       : player.lastDelta < 0
@@ -104,19 +104,19 @@ export function PartyHud({
             </div>
 
             {/* HP */}
-            <div className="flex items-center gap-2">
-              <span className="w-10 shrink-0 font-pixel text-[8px] text-zinc-400">HP</span>
-              <div className="relative h-2.5 flex-1 border border-zinc-700 bg-black">
+            <div className="flex items-center gap-2.5">
+              <span className="font-pixel w-12 shrink-0 text-[10px] text-zinc-300">HP</span>
+              <div className="relative h-4 flex-1 border-2 border-zinc-600 bg-black">
                 <div
-                  className={`h-full transition-all duration-200 ${
+                  className={`pixel-bar-fill h-full transition-all duration-200 ${
                     isLowHp ? 'animate-pulse bg-red-500' : 'bg-emerald-400'
                   }`}
                   style={{ width: `${hpPct}%` }}
                 />
               </div>
               <span
-                className={`w-14 shrink-0 text-right font-mono text-[11px] font-bold tabular-nums ${
-                  isLowHp ? 'text-red-400' : 'text-zinc-200'
+                className={`w-[72px] shrink-0 text-right text-[14px] font-bold leading-none tabular-nums ${
+                  isLowHp ? 'text-red-400' : 'text-white'
                 }`}
               >
                 {safeHp}/{safeMaxHp}
@@ -124,32 +124,32 @@ export function PartyHud({
             </div>
 
             {/* Sympathy (-100..+100) */}
-            <div className="flex items-center gap-2">
-              <span className="w-10 shrink-0 font-pixel text-[8px] text-zinc-400">СИМП</span>
-              <div className="relative h-2.5 flex-1 border border-zinc-700 bg-black">
-                <div className="absolute inset-y-0 left-1/2 z-10 w-[1px] -translate-x-1/2 bg-white/70" />
+            <div className="flex items-center gap-2.5">
+              <span className="font-pixel w-12 shrink-0 text-[10px] text-zinc-300">СИМП</span>
+              <div className="relative h-4 flex-1 border-2 border-zinc-600 bg-black">
+                <div className="absolute inset-y-0 left-1/2 z-10 w-[2px] -translate-x-1/2 bg-white" />
                 {negWidth > 0 && (
                   <div
-                    className="absolute inset-y-0 right-1/2 bg-sky-400 transition-all duration-300"
+                    className="pixel-bar-fill absolute inset-y-0 right-1/2 bg-sky-400 transition-all duration-300"
                     style={{ width: `${negWidth}%` }}
                   />
                 )}
                 {posWidth > 0 && (
                   <div
-                    className="absolute inset-y-0 left-1/2 bg-rose-400 transition-all duration-300"
+                    className="pixel-bar-fill absolute inset-y-0 left-1/2 bg-rose-400 transition-all duration-300"
                     style={{ width: `${posWidth}%` }}
                   />
                 )}
               </div>
               <span
-                className={`w-14 shrink-0 text-right font-mono text-[11px] font-bold tabular-nums ${
+                className={`w-[72px] shrink-0 text-right text-[15px] font-bold leading-none tabular-nums ${
                   symp >= 85
                     ? 'text-yellow-300'
                     : symp > 0
                       ? 'text-rose-300'
                       : symp < 0
                         ? 'text-sky-300'
-                        : 'text-zinc-400'
+                        : 'text-zinc-300'
                 }`}
               >
                 {formattedSymp}
@@ -157,22 +157,22 @@ export function PartyHud({
             </div>
 
             {/* TP */}
-            <div className="flex items-center gap-2">
-              <span className="w-10 shrink-0 font-pixel text-[8px] text-amber-300">TP</span>
-              <div className="relative h-2 flex-1 border border-zinc-700 bg-black">
+            <div className="flex items-center gap-2.5">
+              <span className="font-pixel w-12 shrink-0 text-[10px] text-amber-300">TP</span>
+              <div className="relative h-4 flex-1 border-2 border-zinc-600 bg-black">
                 <div
-                  className="h-full bg-amber-300 transition-all duration-200"
+                  className="pixel-bar-fill h-full bg-amber-300 transition-all duration-200"
                   style={{ width: `${tp}%` }}
                 />
               </div>
-              <span className="w-14 shrink-0 text-right font-mono text-[11px] font-bold tabular-nums text-amber-200">
+              <span className="w-[72px] shrink-0 text-right text-[15px] font-bold leading-none tabular-nums text-amber-200">
                 {tp}%
               </span>
             </div>
 
-            {/* Active buffs (compact flat tags) */}
+            {/* Active buffs */}
             {(hasBuffs || player.knockedOutInWave) && (
-              <div className="flex flex-wrap items-center gap-2 pt-0.5 font-mono text-[10px] font-bold uppercase tracking-wider">
+              <div className="flex flex-wrap items-center gap-2.5 pt-0.5 text-[11px] font-bold uppercase tracking-wider">
                 {player.buffPoem && <span className="text-rose-300">+6 СТИХИ</span>}
                 {player.buffShield && <span className="text-sky-300">ЩИТ</span>}
                 {player.buffCalm && <span className="text-emerald-300">МЯГКО</span>}

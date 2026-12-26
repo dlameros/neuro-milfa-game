@@ -55,7 +55,7 @@ export function ActionMenu({
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
-        sound.playMenuTick();
+        sound.playCancel();
         setSubMenu('none');
       }
     };
@@ -74,7 +74,7 @@ export function ActionMenu({
   }, []);
 
   const handleTimingCancel = useCallback(() => {
-    sound.playMenuTick();
+    sound.playCancel();
     setSubMenu('pickup');
   }, []);
 
@@ -104,7 +104,7 @@ export function ActionMenu({
 
   const handleItemClick = (itemId: ItemId, count: number) => {
     if (!isActionable || count <= 0) return;
-    sound.playSelect();
+    sound.playItem();
     setSubMenu('none');
     onItem(itemId);
   };
@@ -139,15 +139,15 @@ export function ActionMenu({
               onMouseEnter={() => tickIfEnabled(true)}
               onFocus={() => tickIfEnabled(true)}
               onClick={() => {
-                sound.playMenuTick();
+                sound.playCancel();
                 setSubMenu('none');
               }}
-              className="font-mono text-[11px] font-bold text-zinc-400 transition hover:text-white"
+              className="text-xs font-bold text-zinc-400 transition hover:text-white"
             >
               [ESC] Назад
             </button>
           </div>
-          <div className="flex flex-col gap-2 sm:flex-row">
+          <div className="flex flex-col gap-2.5 sm:flex-row">
             <input
               ref={inputRef}
               type="text"
@@ -155,16 +155,16 @@ export function ActionMenu({
               onChange={(e) => setPickupText(e.target.value)}
               maxLength={MAX_PICKUP_LEN}
               placeholder="Напиши фразу для подката..."
-              className="min-w-0 flex-1 rounded-none border-2 border-zinc-600 bg-black px-3 py-2 text-sm text-white placeholder-zinc-400 outline-none focus:border-orange-400"
+              className="min-w-0 flex-1 rounded-none border-2 border-zinc-500 bg-black px-3.5 py-2.5 text-[15px] text-white placeholder-zinc-400 outline-none focus:border-orange-400"
             />
             <button
               type="submit"
               disabled={!pickupText.trim()}
               onMouseEnter={() => tickIfEnabled(Boolean(pickupText.trim()))}
               onFocus={() => tickIfEnabled(Boolean(pickupText.trim()))}
-              className="font-pixel shrink-0 rounded-none border-2 border-orange-400 bg-black px-4 py-2 text-[9px] uppercase tracking-wider text-orange-400 transition hover:bg-orange-400 hover:text-black disabled:cursor-not-allowed disabled:opacity-40"
+              className="font-pixel shrink-0 rounded-none border-[3px] border-orange-400 bg-black px-5 py-2.5 text-[11px] uppercase text-orange-400 transition hover:bg-orange-400 hover:text-black disabled:cursor-not-allowed disabled:opacity-40"
             >
-              Подача ↵
+              Подача
             </button>
           </div>
           {player.buffPoem && (
@@ -196,10 +196,10 @@ export function ActionMenu({
               onMouseEnter={() => tickIfEnabled(true)}
               onFocus={() => tickIfEnabled(true)}
               onClick={() => {
-                sound.playMenuTick();
+                sound.playCancel();
                 setSubMenu('none');
               }}
-              className="font-mono text-[11px] font-bold text-zinc-400 transition hover:text-white"
+              className="text-xs font-bold text-zinc-400 transition hover:text-white"
             >
               [ESC] Назад
             </button>
@@ -215,15 +215,15 @@ export function ActionMenu({
                   onMouseEnter={() => tickIfEnabled(canAfford)}
                   onFocus={() => tickIfEnabled(canAfford)}
                   onClick={() => handleActClick(act.id, act.tpCost)}
-                  className={`group flex items-start justify-between gap-2 rounded-none border px-3 py-2 text-left transition ${
+                  className={`group flex items-start justify-between gap-2 rounded-none border-2 px-3.5 py-2.5 text-left transition ${
                     canAfford
-                      ? 'border-zinc-700 bg-black hover:border-sky-400 hover:bg-zinc-950'
+                      ? 'border-zinc-600 bg-black hover:border-sky-400 hover:bg-zinc-950'
                       : 'cursor-not-allowed border-zinc-700 bg-black text-zinc-500'
                   }`}
                 >
                   <div className="min-w-0">
                     <div
-                      className={`flex items-center gap-1.5 text-sm font-bold ${
+                      className={`flex items-center gap-1.5 text-[15px] font-bold ${
                         canAfford ? 'text-white' : 'text-zinc-500'
                       }`}
                     >
@@ -231,20 +231,20 @@ export function ActionMenu({
                       <span>{act.name}</span>
                     </div>
                     <div
-                      className={`mt-0.5 pl-3.5 text-[11px] ${
-                        canAfford ? 'text-zinc-400' : 'text-zinc-500'
+                      className={`mt-0.5 pl-4 text-xs ${
+                        canAfford ? 'text-zinc-300' : 'text-zinc-500'
                       }`}
                     >
                       {act.desc}
                     </div>
                   </div>
                   <span
-                    className={`shrink-0 font-mono text-[10px] font-bold tabular-nums ${
+                    className={`shrink-0 text-xs font-bold tabular-nums ${
                       act.tpCost === 0
                         ? 'text-zinc-400'
                         : canAfford
                           ? 'text-amber-300'
-                          : 'text-zinc-500'
+                          : 'text-zinc-400'
                     }`}
                   >
                     {act.tpCost === 0 ? '0 TP' : `${act.tpCost} TP`}
@@ -267,10 +267,10 @@ export function ActionMenu({
               onMouseEnter={() => tickIfEnabled(true)}
               onFocus={() => tickIfEnabled(true)}
               onClick={() => {
-                sound.playMenuTick();
+                sound.playCancel();
                 setSubMenu('none');
               }}
-              className="font-mono text-[11px] font-bold text-zinc-400 transition hover:text-white"
+              className="text-xs font-bold text-zinc-400 transition hover:text-white"
             >
               [ESC] Назад
             </button>
@@ -287,27 +287,27 @@ export function ActionMenu({
                   onMouseEnter={() => tickIfEnabled(available)}
                   onFocus={() => tickIfEnabled(available)}
                   onClick={() => handleItemClick(item.id, count)}
-                  className={`flex flex-col justify-between gap-1 rounded-none border px-3 py-2 text-left transition ${
+                  className={`flex flex-col justify-between gap-1 rounded-none border-2 px-3.5 py-2.5 text-left transition ${
                     available
-                      ? 'border-zinc-700 bg-black hover:border-emerald-400 hover:bg-zinc-950'
+                      ? 'border-zinc-600 bg-black hover:border-emerald-400 hover:bg-zinc-950'
                       : 'cursor-not-allowed border-zinc-700 bg-black text-zinc-500'
                   }`}
                 >
                   <div className="flex items-center justify-between gap-1.5">
                     <span
-                      className={`text-sm font-bold ${available ? 'text-white' : 'text-zinc-500'}`}
+                      className={`text-[15px] font-bold ${available ? 'text-white' : 'text-zinc-500'}`}
                     >
                       {item.name}
                     </span>
                     <span
-                      className={`font-mono text-xs font-bold tabular-nums ${
+                      className={`text-sm font-bold tabular-nums ${
                         available ? 'text-amber-300' : 'text-zinc-500'
                       }`}
                     >
                       ×{count}
                     </span>
                   </div>
-                  <div className={`text-[11px] ${available ? 'text-zinc-400' : 'text-zinc-500'}`}>
+                  <div className={`text-xs ${available ? 'text-zinc-300' : 'text-zinc-500'}`}>
                     {item.desc}
                   </div>
                 </button>
@@ -325,7 +325,7 @@ export function ActionMenu({
                 ? 'text-rose-400'
                 : phase === 'thinking'
                   ? 'text-amber-300'
-                  : 'text-zinc-500'
+                  : 'text-zinc-400'
             }`}
           >
             {statusLabel}
@@ -333,15 +333,15 @@ export function ActionMenu({
         </div>
       )}
 
-      {/* Flat Deltarune 4-button command row */}
-      <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4 sm:gap-3">
+      {/* Flat pixel Deltarune 4-button command row */}
+      <div className="grid grid-cols-2 gap-2.5 md:grid-cols-4 md:gap-3">
         <button
           type="button"
           disabled={!isActionable}
           onMouseEnter={() => tickIfEnabled(isActionable)}
           onFocus={() => tickIfEnabled(isActionable)}
           onClick={() => toggleSubMenu('pickup')}
-            className={`flex items-center justify-center gap-2 rounded-none border-2 px-2 py-2.5 transition-colors ${
+          className={`flex items-center justify-center gap-2.5 rounded-none border-[3px] px-3 py-3 transition-colors ${
             !isActionable
               ? 'cursor-not-allowed border-zinc-700 bg-black text-zinc-500'
               : subMenu === 'pickup' || subMenu === 'timing'
@@ -349,10 +349,10 @@ export function ActionMenu({
                 : 'border-orange-400 bg-black text-orange-400 hover:bg-orange-400 hover:text-black'
           }`}
         >
-          <svg viewBox="0 0 24 24" className="h-3.5 w-3.5 shrink-0 fill-current" aria-hidden="true">
+          <svg viewBox="0 0 24 24" className="h-4 w-4 shrink-0 fill-current" aria-hidden="true">
             <path d="M19.5 3.5L14 5.5 6.5 13l-2-1-1 1 3 3-3.5 3.5 1.5 1.5L8 17.5l3 3 1-1-1-2 7.5-7.5 2-5.5-1-1z" />
           </svg>
-          <span className="font-pixel text-[9px] uppercase tracking-wide sm:text-[10px]">
+          <span className="font-pixel text-[11px] uppercase lg:text-[12px]">
             ПИКАП
           </span>
         </button>
@@ -363,7 +363,7 @@ export function ActionMenu({
           onMouseEnter={() => tickIfEnabled(isActionable)}
           onFocus={() => tickIfEnabled(isActionable)}
           onClick={() => toggleSubMenu('act')}
-            className={`flex items-center justify-center gap-2 rounded-none border-2 px-2 py-2.5 transition-colors ${
+          className={`flex items-center justify-center gap-2.5 rounded-none border-[3px] px-3 py-3 transition-colors ${
             !isActionable
               ? 'cursor-not-allowed border-zinc-700 bg-black text-zinc-500'
               : subMenu === 'act'
@@ -371,10 +371,10 @@ export function ActionMenu({
                 : 'border-sky-400 bg-black text-sky-400 hover:bg-sky-400 hover:text-black'
           }`}
         >
-          <svg viewBox="0 0 24 24" className="h-3.5 w-3.5 shrink-0 fill-current" aria-hidden="true">
+          <svg viewBox="0 0 24 24" className="h-4 w-4 shrink-0 fill-current" aria-hidden="true">
             <path d="M12 2l2.4 6.6L21 11l-6.6 2.4L12 20l-2.4-6.6L3 11l6.6-2.4L12 2z" />
           </svg>
-          <span className="font-pixel text-[9px] uppercase tracking-wide sm:text-[10px]">
+          <span className="font-pixel text-[11px] uppercase lg:text-[12px]">
             ПРИЁМ
           </span>
         </button>
@@ -385,7 +385,7 @@ export function ActionMenu({
           onMouseEnter={() => tickIfEnabled(isActionable)}
           onFocus={() => tickIfEnabled(isActionable)}
           onClick={() => toggleSubMenu('item')}
-            className={`flex items-center justify-center gap-2 rounded-none border-2 px-2 py-2.5 transition-colors ${
+          className={`flex items-center justify-center gap-2.5 rounded-none border-[3px] px-3 py-3 transition-colors ${
             !isActionable
               ? 'cursor-not-allowed border-zinc-700 bg-black text-zinc-500'
               : subMenu === 'item'
@@ -393,10 +393,10 @@ export function ActionMenu({
                 : 'border-emerald-400 bg-black text-emerald-400 hover:bg-emerald-400 hover:text-black'
           }`}
         >
-          <svg viewBox="0 0 24 24" className="h-3.5 w-3.5 shrink-0 fill-current" aria-hidden="true">
+          <svg viewBox="0 0 24 24" className="h-4 w-4 shrink-0 fill-current" aria-hidden="true">
             <path d="M8 3h8v2h3v15a1 1 0 01-1 1H6a1 1 0 01-1-1V5h3V3zm2 2v1h4V5h-4zm-3 4v10h10V9H7z" />
           </svg>
-          <span className="font-pixel text-[9px] uppercase tracking-wide sm:text-[10px]">
+          <span className="font-pixel text-[11px] uppercase lg:text-[12px]">
             ПРЕДМЕТ
           </span>
         </button>
@@ -407,7 +407,7 @@ export function ActionMenu({
           onMouseEnter={() => tickIfEnabled(isActionable)}
           onFocus={() => tickIfEnabled(isActionable)}
           onClick={handleKissClick}
-            className={`flex items-center justify-center gap-2 rounded-none border-2 px-2 py-2.5 transition-colors ${
+          className={`flex items-center justify-center gap-2.5 rounded-none border-[3px] px-3 py-3 transition-colors ${
             !isActionable
               ? 'cursor-not-allowed border-zinc-700 bg-black text-zinc-500'
               : kissReady
@@ -415,10 +415,10 @@ export function ActionMenu({
                 : 'border-yellow-400 bg-black text-yellow-400 hover:bg-yellow-400 hover:text-black'
           }`}
         >
-          <svg viewBox="0 0 24 24" className="h-3.5 w-3.5 shrink-0 fill-current" aria-hidden="true">
+          <svg viewBox="0 0 24 24" className="h-4 w-4 shrink-0 fill-current" aria-hidden="true">
             <path d="M12 20.5s-7.5-4.7-9.5-9C1 8.2 3.2 4.5 7 4.5c2 0 3.7 1.1 5 2.8 1.3-1.7 3-2.8 5-2.8 3.8 0 6 3.7 4.5 7-2 4.3-9.5 9-9.5 9z" />
           </svg>
-          <span className="font-pixel text-[9px] uppercase tracking-wide sm:text-[10px]">
+          <span className="font-pixel text-[11px] uppercase lg:text-[12px]">
             ПОЦЕЛУЙ
           </span>
         </button>

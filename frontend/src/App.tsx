@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ActionMenu } from './components/ActionMenu';
-import { ChatDisplay } from './components/ChatDisplay';
 import { NeuroAvatar } from './components/NeuroAvatar';
 import { PartyHud } from './components/PartyHud';
 import { BulletArena } from './game/BulletArena';
@@ -72,15 +71,14 @@ export default function App() {
 
   const [muted, setMuted] = useState(() => sound.isMuted());
   const [shakeKey, setShakeKey] = useState(0);
-  const [mobileChatOpen, setMobileChatOpen] = useState(false);
 
-  // Track initial state snapshot so page refresh does not misfire shake/fanfare
   const hasSyncedRef = useRef(false);
   const lastBubbleTsRef = useRef<number | null>(null);
   const lastCleanBannerRef = useRef<string | null>(null);
   const prevWinnerIdRef = useRef<PlayerId | null>(null);
+  const prevPhaseRef = useRef<string | null>(null);
+  const prevKnockedOutRef = useRef(false);
 
-  // Typewriter dialogue box state
   const [typedCount, setTypedCount] = useState(0);
   const typedForTsRef = useRef<number | null>(null);
   const typewriterTimerRef = useRef<number | null>(null);
@@ -90,12 +88,37 @@ export default function App() {
   const bubbleTimestamp = lastBubble?.timestamp ?? null;
   const bubbleEmotion: Emotion = lastBubble?.emotion ?? state?.emotion ?? 'neutral';
 
+  // Unlock Web Audio API + start battle music strictly after first valid user gesture
+  useEffect(() => {
+    const removeListeners = () => {
+      window.removeEventListener('pointerdown', onFirstPointer);
+      window.removeEventListener('keydown', onFirstKey);
+    };
+    const onFirstPointer = () => {
+      sound.unlock(removeListeners);
+    };
+    const onFirstKey = (e: KeyboardEvent) => {
+      if (['Alt', 'Shift', 'Control', 'Meta', 'Tab'].includes(e.key)) return;
+      sound.unlock(removeListeners);
+    };
+    window.addEventListener('pointerdown', onFirstPointer, { passive: true });
+    window.addEventListener('keydown', onFirstKey);
+    return removeListeners;
+  }, []);
+
+  // Keep procedural battle music synchronized with phase & boss emotion
+  useEffect(() => {
+    sound.setMusicState(state?.phase ?? 'action', state?.emotion ?? 'neutral');
+  }, [state?.phase, state?.emotion]);
+
   useEffect(() => {
     if (!state) return;
 
     const nextBubbleTs = state.lastBubble?.timestamp ?? null;
     const nextBanner = state.bannerText ?? null;
     const nextWinner = state.winnerId ?? null;
+    const nextPhase = state.phase;
+    const nextKnockedOut = playerId ? Boolean(state.players[playerId]?.knockedOutInWave) : false;
 
     if (!hasSyncedRef.current) {
       hasSyncedRef.current = true;
@@ -103,6 +126,8 @@ export default function App() {
       lastCleanBannerRef.current =
         nextBanner && nextBanner.startsWith('БЕЗ ЦАРАПИН') ? nextBanner : null;
       prevWinnerIdRef.current = nextWinner;
+      prevPhaseRef.current = nextPhase;
+      prevKnockedOutRef.current = nextKnockedOut;
       return;
     }
 
@@ -110,6 +135,16 @@ export default function App() {
       setShakeKey((k) => k + 1);
     }
     lastBubbleTsRef.current = nextBubbleTs;
+
+    if (nextPhase === 'dodge' && prevPhaseRef.current !== 'dodge') {
+      sound.playWaveStart();
+    }
+    prevPhaseRef.current = nextPhase;
+
+    if (nextKnockedOut && !prevKnockedOutRef.current) {
+      sound.playKnockout();
+    }
+    prevKnockedOutRef.current = nextKnockedOut;
 
     if (nextBanner && nextBanner.startsWith('БЕЗ ЦАРАПИН')) {
       if (nextBanner !== lastCleanBannerRef.current) {
@@ -124,9 +159,8 @@ export default function App() {
       sound.playWin();
     }
     prevWinnerIdRef.current = nextWinner;
-  }, [state]);
+  }, [state, playerId]);
 
-  // Animate typewriter whenever a new lastBubble arrives
   useEffect(() => {
     if (typewriterTimerRef.current !== null) {
       window.clearInterval(typewriterTimerRef.current);
@@ -148,7 +182,7 @@ export default function App() {
     setTypedCount(0);
 
     const stepMs = text.length > 140 ? 18 : 24;
-    typewriterTimerRef.current = window.setInterval(() => {
+    const timer = window.setInterval(() => {
       index += 1;
       setTypedCount(index);
 
@@ -157,15 +191,18 @@ export default function App() {
         sound.playVoiceBlip(emotionForBlip);
       }
 
-      if (index >= text.length && typewriterTimerRef.current !== null) {
-        window.clearInterval(typewriterTimerRef.current);
-        typewriterTimerRef.current = null;
+      if (index >= text.length) {
+        window.clearInterval(timer);
+        if (typewriterTimerRef.current === timer) {
+          typewriterTimerRef.current = null;
+        }
       }
     }, stepMs);
+    typewriterTimerRef.current = timer;
 
     return () => {
-      if (typewriterTimerRef.current !== null) {
-        window.clearInterval(typewriterTimerRef.current);
+      window.clearInterval(timer);
+      if (typewriterTimerRef.current === timer) {
         typewriterTimerRef.current = null;
       }
     };
@@ -182,6 +219,7 @@ export default function App() {
   };
 
   const handleToggleMute = () => {
+    sound.unlock();
     const next = sound.toggleMute();
     setMuted(next);
     if (!next) {
@@ -192,21 +230,21 @@ export default function App() {
   if (!playerId) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-[#050507] px-6 py-12">
-        <div className="w-full max-w-xl text-center">
+        <div className="w-full max-w-2xl text-center">
           <div className="mb-6 flex justify-center">
             <NeuroAvatar emotion="smug" isThinking={false} />
           </div>
 
-          <h1 className="font-display text-4xl font-bold tracking-tight text-white sm:text-5xl">
-            Пикап НЕЙРО.МИЛФЫ
+          <h1 className="font-pixel text-xl leading-relaxed text-white sm:text-2xl">
+            ПИКАП НЕЙРО.МИЛФЫ
           </h1>
 
-          <p className="mx-auto mt-3 max-w-md text-sm leading-relaxed text-zinc-400">
+          <p className="mx-auto mt-4 max-w-lg text-sm leading-relaxed text-zinc-300">
             Дуэль шармом для троих в стиле Deltarune. Первый на{' '}
-            <span className="font-mono font-bold text-amber-300">+100</span> получает поцелуй.
+            <span className="font-bold text-amber-300">+100</span> получает поцелуй.
           </p>
 
-          <div className="mt-8 grid gap-3 sm:grid-cols-3">
+          <div className="mt-8 grid gap-3.5 sm:grid-cols-3">
             {PLAYER_OPTIONS.map((id) => {
               const online = state?.players[id]?.connected ?? false;
               const accent = PLAYER_ACCENTS[id];
@@ -214,16 +252,16 @@ export default function App() {
                 <a
                   key={id}
                   href={`?player=${id}`}
-                  className="group flex flex-col items-center gap-2 rounded-none border-2 bg-black px-4 py-5 transition-colors hover:bg-zinc-950"
+                  className="flex flex-col items-center gap-2.5 rounded-none border-[3px] bg-black px-5 py-6 transition-colors hover:bg-zinc-950"
                   style={{ borderColor: accent.heartHex }}
                 >
-                  <span className="font-pixel text-[10px] uppercase tracking-wider text-white">
+                  <span className="font-pixel text-[13px] uppercase text-white">
                     Player{id}
                   </span>
-                  <span className="flex items-center gap-1.5 font-mono text-[11px] text-zinc-400">
+                  <span className="flex items-center gap-2 text-xs text-zinc-300">
                     <span
-                      className="h-1.5 w-1.5"
-                      style={{ backgroundColor: online ? accent.heartHex : '#3f3f46' }}
+                      className="h-2.5 w-2.5"
+                      style={{ backgroundColor: online ? accent.heartHex : '#52525b' }}
                     />
                     {online ? 'в сети' : 'свободно'}
                   </span>
@@ -253,23 +291,23 @@ export default function App() {
 
   return (
     <div className="flex min-h-screen w-full flex-col bg-[#050507] lg:h-screen lg:overflow-hidden">
-      {/* Minimal flat top bar */}
-      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-800 px-4 py-2.5 sm:px-6">
-        <div className="flex flex-wrap items-center gap-3">
-          <h1 className="font-display text-2xl font-bold leading-none tracking-wide text-white">
+      {/* Minimal pixel top bar */}
+      <header className="flex flex-wrap items-center justify-between gap-3 border-b-2 border-zinc-800 px-4 py-2.5 sm:px-6">
+        <div className="flex flex-wrap items-center gap-3.5">
+          <h1 className="font-pixel text-[12px] leading-none text-white sm:text-[14px]">
             НЕЙРО.МИЛФА
           </h1>
 
-          <span className="flex items-center gap-1.5 font-mono text-[11px] text-zinc-400">
+          <span className="flex items-center gap-1.5 text-xs text-zinc-300">
             <span
-              className={`h-1.5 w-1.5 ${connected ? 'bg-emerald-400' : 'bg-rose-500'}`}
+              className={`h-2 w-2 ${connected ? 'bg-emerald-400' : 'bg-rose-500'}`}
             />
             {connected ? 'онлайн' : 'связь…'}
           </span>
 
           {state && (
             <span
-              className="max-w-[200px] truncate font-mono text-[11px] text-zinc-400"
+              className="max-w-[200px] truncate text-xs text-zinc-400"
               title={
                 state.aiMode === 'groq'
                   ? `Подключена модель Groq: ${state.aiModel}`
@@ -281,7 +319,7 @@ export default function App() {
           )}
 
           {state && state.roundCount > 0 && (
-            <span className="hidden font-mono text-[11px] text-zinc-400 sm:inline">
+            <span className="hidden text-xs text-zinc-400 sm:inline">
               ход {state.roundCount}
             </span>
           )}
@@ -291,24 +329,24 @@ export default function App() {
           <button
             type="button"
             onClick={handleToggleMute}
-            className="flex h-7 w-7 items-center justify-center border border-zinc-700 text-xs text-zinc-200 transition hover:border-white"
-            title={muted ? 'Включить звук' : 'Выключить звук'}
-            aria-label={muted ? 'Включить звук' : 'Выключить звук'}
+            className="flex h-8 w-8 items-center justify-center border-2 border-zinc-600 text-sm text-zinc-200 transition hover:border-white"
+            title={muted ? 'Включить музыку и звуки' : 'Выключить музыку и звуки'}
+            aria-label={muted ? 'Включить музыку и звуки' : 'Выключить музыку и звуки'}
           >
             {muted ? '🔇' : '🔊'}
           </button>
 
-          <div className="flex items-center border border-zinc-700">
+          <div className="flex items-center border-2 border-zinc-600">
             {PLAYER_OPTIONS.map((id) => (
               <a
                 key={id}
                 href={`?player=${id}`}
                 target={id === playerId ? undefined : '_blank'}
                 rel={id === playerId ? undefined : 'noreferrer'}
-                className={`px-2 py-1 font-mono text-[11px] font-bold transition-colors ${
+                className={`px-2.5 py-1 text-xs font-bold transition-colors ${
                   id === playerId
                     ? 'bg-white text-black'
-                    : 'text-zinc-400 hover:bg-zinc-900 hover:text-white'
+                    : 'text-zinc-300 hover:bg-zinc-900 hover:text-white'
                 }`}
               >
                 P{id}
@@ -318,25 +356,17 @@ export default function App() {
 
           <button
             type="button"
-            onClick={() => setMobileChatOpen((open) => !open)}
-            className="h-7 border border-zinc-700 px-2.5 font-mono text-[11px] text-zinc-200 hover:border-white lg:hidden"
-          >
-            чат ({state?.messages.length ?? 0})
-          </button>
-
-          <button
-            type="button"
             onClick={resetGame}
             disabled={!connected}
-            className="h-7 border border-zinc-700 px-2.5 font-mono text-[11px] text-zinc-300 transition hover:border-white hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
+            className="h-8 border-2 border-zinc-600 px-3 text-xs font-bold text-zinc-200 transition hover:border-white hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
           >
-            сброс
+            Сброс
           </button>
         </div>
       </header>
 
       {notice && (
-        <div className="flex items-center justify-between gap-3 border-b border-amber-400/50 bg-black px-5 py-2 font-mono text-xs text-amber-200">
+        <div className="flex items-center justify-between gap-3 border-b-2 border-amber-400 bg-black px-5 py-2 text-xs font-bold text-amber-200">
           <span>* {notice}</span>
           <button
             type="button"
@@ -349,187 +379,145 @@ export default function App() {
         </div>
       )}
 
-      {/* Main 2-Column Encounter Layout */}
-      <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
-        {/* Left / Main Battle Stage */}
-        <main className="chat-scroll mx-auto flex min-h-0 w-full max-w-[960px] min-w-0 flex-1 flex-col justify-between gap-2.5 overflow-y-auto px-4 py-3.5 sm:px-7">
-          {/* Boss Portrait + Deltarune Dialogue Box */}
-          <section className="flex shrink-0 flex-col items-center gap-3 sm:flex-row sm:items-start sm:gap-4">
-            <NeuroAvatar
-              emotion={emotion}
-              isThinking={Boolean(state?.isThinking)}
-              shakeKey={shakeKey}
-            />
+      {/* Centered full-focus Deltarune Battle Stage (no chat sidebar) */}
+      <main className="chat-scroll mx-auto flex min-h-0 w-full max-w-[1060px] flex-1 flex-col justify-between gap-3 overflow-y-auto px-4 py-3.5 sm:px-8">
+        {/* Boss Portrait + Crisp Pixel Dialogue Box */}
+        <section className="flex shrink-0 flex-col items-center gap-3.5 sm:flex-row sm:items-start sm:gap-5">
+          <NeuroAvatar
+            emotion={emotion}
+            isThinking={Boolean(state?.isThinking)}
+            shakeKey={shakeKey}
+          />
 
-            <div
-              onClick={handleSkipTypewriter}
-              className={`battle-frame flex min-h-[132px] w-full min-w-0 flex-1 flex-col justify-between px-4 py-3.5 ${
-                isTyping ? 'cursor-pointer' : ''
-              }`}
-              title={isTyping ? 'Нажми, чтобы показать текст сразу' : undefined}
-            >
-              {state?.isThinking ? (
-                <div className="flex flex-1 flex-col justify-center">
-                  <p className="font-mono text-sm leading-relaxed text-zinc-200 sm:text-[15px]">
-                    * НЕЙРО.МИЛФА оценивает ход
-                    {state.thinkingForPlayerId ? ` Player${state.thinkingForPlayerId}` : ''}…
-                  </p>
-                </div>
-              ) : lastBubble ? (
-                <>
-                  <div>
-                    <div className="mb-2 flex flex-wrap items-center gap-2 font-mono text-[10px]">
-                      <span className="font-bold uppercase tracking-wider text-zinc-400">
-                        {lastBubble.targetPlayerName}
-                      </span>
-                      <span
-                        className={`font-bold tabular-nums ${
-                          lastBubble.delta > 0
-                            ? 'text-emerald-400'
-                            : lastBubble.delta < 0
-                              ? 'text-sky-400'
-                              : 'text-zinc-400'
-                        }`}
-                      >
-                        {formatDelta(lastBubble.delta)}
-                      </span>
-                      {lastBubble.crit && (
-                        <span className="font-bold uppercase tracking-wider text-amber-300">
-                          КРИТ
-                        </span>
-                      )}
-                      <span className="text-zinc-400">· {bubbleEmotionLabel}</span>
-                    </div>
-
-                    <p className="min-h-[42px] break-words text-[15px] leading-relaxed text-white">
-                      <span className="mr-2 font-mono text-zinc-500">*</span>
-                      <span>{visibleText}</span>
-                      {isTyping && (
-                        <span className="ml-0.5 inline-block h-3.5 w-1.5 animate-pulse bg-white align-middle" />
-                      )}
-                    </p>
+          <div
+            onClick={handleSkipTypewriter}
+            className={`battle-frame flex min-h-[152px] w-full min-w-0 flex-1 flex-col justify-between px-5 py-4 ${
+              isTyping ? 'cursor-pointer' : ''
+            }`}
+            title={isTyping ? 'Нажми, чтобы показать текст сразу' : undefined}
+          >
+            {state?.isThinking ? (
+              <div className="flex flex-1 flex-col justify-center">
+                <p className="text-base leading-relaxed text-zinc-200">
+                  * НЕЙРО.МИЛФА оценивает ход
+                  {state.thinkingForPlayerId ? ` Player${state.thinkingForPlayerId}` : ''}…
+                </p>
+              </div>
+            ) : lastBubble ? (
+              <>
+                <div>
+                  <div className="mb-2 flex flex-wrap items-center gap-2.5 text-xs">
+                    <span className="font-pixel text-[10px] uppercase text-zinc-300">
+                      {lastBubble.targetPlayerName}
+                    </span>
+                    <span
+                      className={`text-sm font-bold tabular-nums ${
+                        lastBubble.delta > 0
+                          ? 'text-emerald-400'
+                          : lastBubble.delta < 0
+                            ? 'text-sky-400'
+                            : 'text-zinc-400'
+                      }`}
+                    >
+                      {formatDelta(lastBubble.delta)}
+                    </span>
+                    {lastBubble.crit && (
+                      <span className="font-pixel text-[10px] text-amber-300">КРИТ!</span>
+                    )}
+                    <span className="text-zinc-400">· {bubbleEmotionLabel}</span>
                   </div>
 
-                  {lastBubble.thought && (
-                    <div className="thought-card mt-3 flex items-baseline gap-2.5 px-3 py-2">
-                      <span className="shrink-0 font-mono text-[9px] font-bold uppercase tracking-[0.14em] text-amber-300">
-                        ЭКСКЛЮЗИВ
-                      </span>
-                      <p className="min-w-0 break-words text-xs italic leading-snug text-amber-100/90">
-                        «{lastBubble.thought}»
-                      </p>
-                    </div>
-                  )}
-                </>
-              ) : (
-                <div className="flex flex-1 flex-col justify-center">
-                  <p className="text-[15px] leading-relaxed text-white">
-                    <span className="mr-2 font-mono text-zinc-500">*</span>
-                    НЕЙРО.МИЛФА смотрит прямо на тебя и улыбается. Ну же, удиви меня.
+                  <p className="min-h-[44px] break-words text-[16px] leading-relaxed text-white">
+                    <span className="mr-2 text-zinc-400">*</span>
+                    <span>{visibleText}</span>
+                    {isTyping && (
+                      <span className="ml-1 inline-block h-4 w-2 animate-pulse bg-white align-middle" />
+                    )}
                   </p>
                 </div>
-              )}
-            </div>
-          </section>
 
-          {/* Center Action / Dodge / Victory Slot */}
-          <section className="flex shrink-0 flex-1 flex-col items-center justify-center py-1">
-            {phase === 'dodge' && state?.activeWave ? (
-              <div className="w-full">
-                <BulletArena
-                  wave={state.activeWave}
-                  currentPlayerId={playerId}
-                  players={players}
-                  heartsRef={heartsRef}
-                  onMove={sendHeartMove}
-                  onGraze={sendGraze}
-                  onHit={sendHit}
-                />
-              </div>
-            ) : phase === 'gameover' && winner ? (
-              <div className="battle-frame w-full max-w-xl border-yellow-300 px-6 py-5 text-center">
-                <p className="font-pixel text-[10px] uppercase tracking-[0.2em] text-yellow-300">
-                  ПОЦЕЛУЙ ЗАВОЁВАН
-                </p>
-                <p className="mt-2 text-lg font-bold text-white">
-                  {winner.name} (+{winner.sympathy}) 💋
-                </p>
-                <button
-                  type="button"
-                  onClick={resetGame}
-                  disabled={!connected}
-                  className="mt-4 rounded-none border-2 border-yellow-300 bg-black px-5 py-2 font-pixel text-[9px] uppercase tracking-wider text-yellow-300 transition hover:bg-yellow-300 hover:text-black disabled:opacity-40"
-                >
-                  Сыграть ещё
-                </button>
-              </div>
+                {lastBubble.thought && (
+                  <div className="thought-card mt-3 flex items-baseline gap-2.5 px-3.5 py-2">
+                    <span className="font-pixel shrink-0 text-[9px] uppercase text-amber-300">
+                      ЭКСКЛЮЗИВ
+                    </span>
+                    <p className="min-w-0 break-words text-[13px] italic leading-snug text-amber-100">
+                      «{lastBubble.thought}»
+                    </p>
+                  </div>
+                )}
+              </>
             ) : (
-              <p
-                className={`font-mono text-xs tracking-wide ${
-                  isCleanDodgeBanner ? 'font-bold text-amber-300' : 'text-zinc-400'
-                }`}
-              >
-                {bannerText ? `* ${bannerText}` : '* Выбери действие.'}
-              </p>
+              <div className="flex flex-1 flex-col justify-center">
+                <p className="text-[16px] leading-relaxed text-white">
+                  <span className="mr-2 text-zinc-400">*</span>
+                  НЕЙРО.МИЛФА смотрит прямо на тебя и улыбается. Ну же, удиви меня.
+                </p>
+              </div>
             )}
-          </section>
-
-          {/* Party HUD & Command Dock */}
-          <div className="flex shrink-0 flex-col gap-3">
-            <PartyHud
-              players={players}
-              currentPlayerId={playerId}
-              winnerId={state?.winnerId ?? null}
-            />
-            <ActionMenu
-              player={me}
-              phase={phase}
-              connected={connected}
-              onSendPickup={sendMessage}
-              onAct={sendAct}
-              onItem={sendItem}
-              onKiss={sendKiss}
-            />
           </div>
-        </main>
+        </section>
 
-        {/* Right / Collapsible Shared Chat Log */}
-        <aside
-          className={`max-h-[420px] min-h-[280px] flex-col border-t border-zinc-800 bg-[#050507] lg:flex lg:max-h-none lg:min-h-0 lg:w-[320px] lg:shrink-0 lg:border-l lg:border-t-0 ${
-            mobileChatOpen ? 'flex' : 'hidden'
-          }`}
-        >
-          <div className="flex items-center justify-between gap-2 border-b border-zinc-800 px-4 py-2.5">
-            <span className="font-mono text-[11px] font-bold uppercase tracking-[0.14em] text-zinc-400">
-              Хроника боя
-            </span>
-            <div className="flex items-center gap-2">
-              <span
-                className="font-mono text-[11px] font-bold"
-                style={{ color: PLAYER_ACCENTS[playerId].heartHex }}
-              >
-                {me.name}
-              </span>
+        {/* Center Action / Dodge / Victory Slot */}
+        <section className="flex shrink-0 flex-1 flex-col items-center justify-center py-0.5">
+          {phase === 'dodge' && state?.activeWave ? (
+            <div className="w-full">
+              <BulletArena
+                wave={state.activeWave}
+                currentPlayerId={playerId}
+                players={players}
+                heartsRef={heartsRef}
+                onMove={sendHeartMove}
+                onGraze={sendGraze}
+                onHit={sendHit}
+              />
+            </div>
+          ) : phase === 'gameover' && winner ? (
+            <div className="battle-frame w-full max-w-xl border-yellow-300 px-6 py-5 text-center">
+              <p className="font-pixel text-xs uppercase leading-relaxed text-yellow-300">
+                ПОЦЕЛУЙ ЗАВОЁВАН
+              </p>
+              <p className="mt-2.5 text-lg font-bold text-white">
+                {winner.name} (+{winner.sympathy}) 💋
+              </p>
               <button
                 type="button"
-                onClick={() => setMobileChatOpen(false)}
-                className="font-mono text-xs text-zinc-500 hover:text-white lg:hidden"
-                aria-label="Скрыть чат"
+                onClick={resetGame}
+                disabled={!connected}
+                className="font-pixel mt-4 rounded-none border-[3px] border-yellow-300 bg-black px-5 py-2.5 text-[10px] uppercase text-yellow-300 transition hover:bg-yellow-300 hover:text-black disabled:opacity-40"
               >
-                ✕
+                Сыграть ещё
               </button>
             </div>
-          </div>
+          ) : (
+            <p
+              className={`text-center text-sm tracking-wide ${
+                isCleanDodgeBanner ? 'font-bold text-amber-300' : 'text-zinc-400'
+              }`}
+            >
+              {bannerText ? `* ${bannerText}` : '* Выбери действие.'}
+            </p>
+          )}
+        </section>
 
-          <ChatDisplay
-            messages={state?.messages ?? []}
+        {/* Big Pixel Party HUD & Command Dock */}
+        <div className="flex shrink-0 flex-col gap-3">
+          <PartyHud
+            players={players}
             currentPlayerId={playerId}
-            isThinking={Boolean(state?.isThinking)}
-            thinkingForPlayerId={state?.thinkingForPlayerId ?? null}
-            emotion={emotion}
+            winnerId={state?.winnerId ?? null}
           />
-        </aside>
-      </div>
+          <ActionMenu
+            player={me}
+            phase={phase}
+            connected={connected}
+            onSendPickup={sendMessage}
+            onAct={sendAct}
+            onItem={sendItem}
+            onKiss={sendKiss}
+          />
+        </div>
+      </main>
     </div>
   );
 }

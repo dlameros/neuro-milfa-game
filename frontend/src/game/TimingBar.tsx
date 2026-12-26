@@ -117,43 +117,43 @@ export function TimingBar({ phrasePreview, onComplete, onCancel }: TimingBarProp
       onClick={strike}
       role="button"
       tabIndex={0}
-      className="cursor-pointer select-none rounded-sm border-2 border-amber-300/90 bg-black/95 px-5 py-4 text-center shadow-[0_0_28px_rgba(251,191,36,0.25)]"
+      className="battle-frame cursor-pointer select-none px-5 py-4 text-center"
     >
-      <div className="mb-1 flex items-center justify-between text-[11px] font-bold uppercase tracking-[0.2em]">
-        <span className="text-amber-300">ПОДАЧА ФРАЗЫ!</span>
-        <span className="text-stone-400">Жми ПРОБЕЛ или кликни</span>
+      <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 text-[10px] font-bold uppercase">
+        <span className="font-pixel text-amber-300">ПОДАЧА ФРАЗЫ</span>
+        <span className="text-zinc-400">ПРОБЕЛ / клик · ESC назад</span>
       </div>
-      <p className="mb-3 truncate text-xs italic text-rose-100/80">«{phrasePreview}»</p>
+      <p className="mb-3 truncate text-sm italic text-zinc-200">«{phrasePreview}»</p>
 
-      <div className="relative mx-auto h-10 w-full max-w-md overflow-hidden rounded-sm border-2 border-white/80 bg-[#14091c]">
-        {/* Target gradient reticle */}
+      <div className="relative mx-auto h-10 w-full max-w-md overflow-hidden border-2 border-white bg-black">
+        {/* Target reticle */}
         <div
-          className="absolute inset-y-0 left-1/2 -translate-x-1/2 bg-gradient-to-r from-transparent via-rose-500/40 to-transparent"
+          className="absolute inset-y-0 left-1/2 -translate-x-1/2 bg-rose-900/50"
           style={{ width: '64%' }}
         />
         <div
-          className="absolute inset-y-0 left-1/2 -translate-x-1/2 border-x border-amber-300/70 bg-gradient-to-r from-amber-500/20 via-amber-300/55 to-amber-500/20"
+          className="absolute inset-y-0 left-1/2 -translate-x-1/2 border-x-2 border-amber-300 bg-amber-300/35"
           style={{ width: '26%' }}
         />
-        <div className="absolute inset-y-0 left-1/2 w-[2px] -translate-x-1/2 bg-white/90" />
+        <div className="absolute inset-y-0 left-1/2 w-[2px] -translate-x-1/2 bg-white" />
 
         {/* Moving bar */}
         <div
-          className={`absolute inset-y-0 w-2.5 -translate-x-1/2 transition-colors ${
+          className={`absolute inset-y-0 w-3 -translate-x-1/2 ${
             resolved === 'crit'
-              ? 'bg-amber-300 shadow-[0_0_16px_#fde047]'
+              ? 'bg-amber-300'
               : resolved === 'normal'
                 ? 'bg-rose-400'
-                : 'bg-white shadow-[0_0_12px_rgba(255,255,255,0.9)]'
+                : 'bg-white'
           }`}
           style={{ left: `${pos}%` }}
         />
       </div>
 
-      <div className="mt-2 h-4 text-xs font-extrabold uppercase tracking-[0.2em]">
-        {resolved === 'crit' && <span className="text-amber-300">★ КРИТИЧЕСКИЙ ШАРМ! +4 ★</span>}
-        {resolved === 'normal' && <span className="text-rose-300">Нормальная подача</span>}
-        {!resolved && <span className="text-stone-400">Попади в золотой центр для +4</span>}
+      <div className="font-pixel mt-2.5 h-4 text-[10px] uppercase">
+        {resolved === 'crit' && <span className="text-amber-300">КРИТ! +4</span>}
+        {resolved === 'normal' && <span className="text-rose-300">НОРМАЛЬНО</span>}
+        {!resolved && <span className="text-zinc-400">ЦЕЛЬ: ЗОЛОТОЙ ЦЕНТР (+4)</span>}
       </div>
     </div>
   );
