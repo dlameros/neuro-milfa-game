@@ -1,0 +1,121 @@
+export type PlayerId = '1' | '2' | '3';
+
+export type AiMode = 'groq' | 'demo';
+
+export type Emotion = 'neutral' | 'blush' | 'smug' | 'angry';
+
+export type BattlePhase = 'action' | 'thinking' | 'dodge' | 'gameover';
+
+export type WavePattern = 'hearts' | 'needles' | 'storm' | 'bubbles';
+
+export type ActId = 'compliment' | 'self_irony' | 'tease_rival' | 'deep_gaze';
+
+export type ItemId = 'champagne' | 'poem' | 'poker_face';
+
+export interface PlayerState {
+  id: PlayerId;
+  name: string;
+  sympathy: number;
+  connected: boolean;
+  lastDelta: number | null;
+  hp: number;
+  maxHp: number;
+  tp: number;
+  items: Record<ItemId, number>;
+  buffPoem: boolean;
+  buffShield: boolean;
+  buffCalm: boolean;
+  waveHitsTaken: number;
+  waveGrazes: number;
+  knockedOutInWave: boolean;
+}
+
+export interface ActiveWave {
+  id: string;
+  pattern: WavePattern;
+  emotion: Emotion;
+  title: string;
+  seed: number;
+  startedAt: number;
+  durationMs: number;
+  intensity: 1 | 2 | 3;
+  calmModifier: boolean;
+  attackerPlayerId: PlayerId;
+}
+
+export interface LastBubble {
+  text: string;
+  thought: string;
+  targetPlayerId: PlayerId;
+  targetPlayerName: string;
+  delta: number;
+  crit: boolean;
+  emotion: Emotion;
+  timestamp: number;
+}
+
+export type ChatMessage =
+  | {
+      id: string;
+      kind: 'player';
+      playerId: PlayerId;
+      playerName: string;
+      text: string;
+      timestamp: number;
+    }
+  | {
+      id: string;
+      kind: 'reply';
+      targetPlayerId: PlayerId;
+      targetPlayerName: string;
+      text: string;
+      sympathyDelta: number;
+      emotion: Emotion;
+      timestamp: number;
+    }
+  | {
+      id: string;
+      kind: 'thought';
+      targetPlayerId: PlayerId;
+      targetPlayerName: string;
+      text: string;
+      sympathyDelta: number;
+      timestamp: number;
+    }
+  | {
+      id: string;
+      kind: 'system';
+      text: string;
+      timestamp: number;
+    };
+
+export interface GameState {
+  players: Record<PlayerId, PlayerState>;
+  messages: ChatMessage[];
+  winnerId: PlayerId | null;
+  isThinking: boolean;
+  thinkingForPlayerId: PlayerId | null;
+  aiMode: AiMode;
+  aiModel: string;
+  roundCount: number;
+  phase: BattlePhase;
+  emotion: Emotion;
+  activeWave: ActiveWave | null;
+  lastBubble: LastBubble | null;
+  bannerText: string | null;
+}
+
+export interface NeuroMilfaResponse {
+  publicReply: string;
+  exclusiveThought: string;
+  sympathyDelta: number;
+  emotion: Emotion;
+  isErrorFallback?: boolean;
+  errorMessage?: string;
+}
+
+export interface HeartPos {
+  x: number;
+  y: number;
+  hp: number;
+}
