@@ -29,6 +29,19 @@ export function isPlayerId(value: unknown): value is PlayerId {
   return value === '1' || value === '2' || value === '3';
 }
 
+export const MAX_NICKNAME_LENGTH = 16;
+
+export function sanitizeNickname(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const cleaned = raw
+    .replace(/[\u0000-\u001F\u007F-\u009F\p{Cf}]/gu, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cleaned) return null;
+  const truncated = Array.from(cleaned).slice(0, MAX_NICKNAME_LENGTH).join('').trim();
+  return truncated || null;
+}
+
 export function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
 }
@@ -78,10 +91,10 @@ export function patternForEmotion(
   return { pattern, title: WAVE_TITLES[pattern] };
 }
 
-function createPlayer(id: PlayerId, connected: boolean): PlayerState {
+function createPlayer(id: PlayerId, connected: boolean, customName?: string): PlayerState {
   return {
     id,
-    name: `Player${id}`,
+    name: customName ?? `Player${id}`,
     sympathy: 0,
     connected,
     lastDelta: null,
@@ -102,11 +115,14 @@ function createPlayer(id: PlayerId, connected: boolean): PlayerState {
   };
 }
 
-function createInitialPlayers(connectedCounts: Record<PlayerId, number>): Record<PlayerId, PlayerState> {
+function createInitialPlayers(
+  connectedCounts: Record<PlayerId, number>,
+  customNames: Partial<Record<PlayerId, string>>,
+): Record<PlayerId, PlayerState> {
   return {
-    '1': createPlayer('1', connectedCounts['1'] > 0),
-    '2': createPlayer('2', connectedCounts['2'] > 0),
-    '3': createPlayer('3', connectedCounts['3'] > 0),
+    '1': createPlayer('1', connectedCounts['1'] > 0, customNames['1']),
+    '2': createPlayer('2', connectedCounts['2'] > 0, customNames['2']),
+    '3': createPlayer('3', connectedCounts['3'] > 0, customNames['3']),
   };
 }
 
@@ -128,6 +144,7 @@ export class GameSession {
   private roundCount = 0;
   private epoch = 0;
   private phase: BattlePhase = 'lobby';
+  private activeTurnPlayerId: PlayerId | null = null;
   private emotion: Emotion = 'neutral';
   private activeWave: ActiveWave | null = null;
   private lastWavePattern: WavePattern | null = null;
@@ -136,13 +153,14 @@ export class GameSession {
   private bannerText: string | null = null;
   private readonly socketMap = new Map<string, PlayerId>();
   private readonly connectedCounts: Record<PlayerId, number> = { '1': 0, '2': 0, '3': 0 };
+  private readonly customNames: Partial<Record<PlayerId, string>> = {};
 
   constructor(
     private readonly aiMode: AiMode,
     private readonly aiModel: string,
     private readonly roomCode = 'MAIN',
   ) {
-    this.players = createInitialPlayers(this.connectedCounts);
+    this.players = createInitialPlayers(this.connectedCounts, this.customNames);
     this.messages = [createWelcomeMessage()];
   }
 
@@ -162,6 +180,7 @@ export class GameSession {
       aiModel: this.aiModel,
       roundCount: this.roundCount,
       phase: this.phase,
+      activeTurnPlayerId: this.activeTurnPlayerId,
       emotion: this.emotion,
       activeWave: this.activeWave ? { ...this.activeWave } : null,
       lastPlayerLine: this.lastPlayerLine ? { ...this.lastPlayerLine } : null,
@@ -176,6 +195,60 @@ export class GameSession {
 
   getPhase(): BattlePhase {
     return this.phase;
+  }
+
+  getActiveTurnPlayerId(): PlayerId | null {
+    return this.activeTurnPlayerId;
+  }
+
+  private findFirstOnlineSlot(): PlayerId | null {
+    for (const id of PLAYER_IDS) {
+      if (this.connectedCounts[id] > 0) return id;
+    }
+    return null;
+  }
+
+  private findNextOnlineSlot(afterId: PlayerId | null): PlayerId | null {
+    if (!afterId) return this.findFirstOnlineSlot();
+    const startIdx = PLAYER_IDS.indexOf(afterId);
+    for (let offset = 1; offset <= PLAYER_IDS.length; offset += 1) {
+      const candidate = PLAYER_IDS[(startIdx + offset) % PLAYER_IDS.length];
+      if (this.connectedCounts[candidate] > 0) return candidate;
+    }
+    return null;
+  }
+
+  advanceTurn(fromId?: PlayerId | null): PlayerId | null {
+    this.activeTurnPlayerId = this.findNextOnlineSlot(fromId ?? this.activeTurnPlayerId);
+    return this.activeTurnPlayerId;
+  }
+
+  ensureValidActiveTurn(): boolean {
+    if (this.phase === 'lobby' || this.phase === 'gameover') return false;
+    if (this.activeTurnPlayerId && this.connectedCounts[this.activeTurnPlayerId] > 0) {
+      return false;
+    }
+    const next = this.findNextOnlineSlot(this.activeTurnPlayerId);
+    if (next === this.activeTurnPlayerId) return false;
+    this.activeTurnPlayerId = next;
+    if (this.phase === 'action' && next) {
+      this.bannerText = `Ход переходит к ${this.players[next].name}!`;
+    }
+    return true;
+  }
+
+  setPlayerNickname(playerId: PlayerId, rawName: unknown): boolean {
+    if (typeof rawName !== 'string') return false;
+    const prevName = this.players[playerId].name;
+    const clean = sanitizeNickname(rawName);
+    if (!clean) {
+      delete this.customNames[playerId];
+      this.players[playerId].name = `Player${playerId}`;
+    } else {
+      this.customNames[playerId] = clean;
+      this.players[playerId].name = clean;
+    }
+    return this.players[playerId].name !== prevName;
   }
 
   getActiveWave(): ActiveWave | null {
@@ -209,7 +282,10 @@ export class GameSession {
     if (this.phase !== 'lobby') return false;
     this.phase = 'action';
     this.emotion = 'neutral';
-    this.bannerText = 'Все в сборе! Выбери действие.';
+    this.activeTurnPlayerId = this.findFirstOnlineSlot();
+    this.bannerText = this.activeTurnPlayerId
+      ? `Все в сборе! Первым ходит ${this.players[this.activeTurnPlayerId].name}.`
+      : 'Все в сборе! Выбери действие.';
     this.addSystemMessage('Бой начался! Покажите, кто завоюет поцелуй.');
     return true;
   }
@@ -234,6 +310,9 @@ export class GameSession {
     this.socketMap.set(socketId, playerId);
     this.connectedCounts[playerId] += 1;
     this.players[playerId].connected = true;
+    if (this.phase !== 'lobby' && this.phase !== 'gameover' && !this.activeTurnPlayerId) {
+      this.activeTurnPlayerId = playerId;
+    }
   }
 
   removeConnection(socketId: string): PlayerId | null {
@@ -243,6 +322,10 @@ export class GameSession {
     this.socketMap.delete(socketId);
     this.connectedCounts[playerId] = Math.max(0, this.connectedCounts[playerId] - 1);
     this.players[playerId].connected = this.connectedCounts[playerId] > 0;
+    if (this.connectedCounts[playerId] === 0) {
+      delete this.customNames[playerId];
+      this.players[playerId].name = `Player${playerId}`;
+    }
     return playerId;
   }
 
@@ -280,6 +363,7 @@ export class GameSession {
       this.phase = 'thinking';
     } else if (this.winnerId === null && this.activeWave === null) {
       this.phase = 'action';
+      this.ensureValidActiveTurn();
     }
   }
 
@@ -348,6 +432,7 @@ export class GameSession {
     if (this.winnerId === null && player.sympathy >= SYMPATHY_MAX) {
       this.winnerId = playerId;
       this.phase = 'gameover';
+      this.activeTurnPlayerId = null;
       this.activeWave = null;
       this.emotion = 'blush';
       won = true;
@@ -367,7 +452,13 @@ export class GameSession {
     exclusiveThought: string,
     rawDelta: number,
     emotion: Emotion,
-    options?: { bonusDelta?: number; crit?: boolean; skipClampBase?: boolean; isErrorFallback?: boolean },
+    options?: {
+      bonusDelta?: number;
+      crit?: boolean;
+      skipClampBase?: boolean;
+      isErrorFallback?: boolean;
+      playerNameOverride?: string;
+    },
   ): { delta: number; newSympathy: number; won: boolean } {
     const baseDelta = options?.skipClampBase
       ? Math.round(rawDelta)
@@ -376,6 +467,7 @@ export class GameSession {
     const totalDelta = baseDelta + bonus;
 
     const player = this.players[playerId];
+    const targetName = options?.playerNameOverride || player.name;
     player.sympathy = clamp(player.sympathy + totalDelta, SYMPATHY_MIN, SYMPATHY_MAX);
     player.lastDelta = totalDelta;
     this.emotion = emotion;
@@ -385,7 +477,7 @@ export class GameSession {
       id: randomUUID(),
       kind: 'reply',
       targetPlayerId: playerId,
-      targetPlayerName: player.name,
+      targetPlayerName: targetName,
       text: publicReply,
       sympathyDelta: totalDelta,
       emotion,
@@ -395,7 +487,7 @@ export class GameSession {
       id: randomUUID(),
       kind: 'thought',
       targetPlayerId: playerId,
-      targetPlayerName: player.name,
+      targetPlayerName: targetName,
       text: exclusiveThought,
       sympathyDelta: totalDelta,
       timestamp: now + 1,
@@ -406,7 +498,7 @@ export class GameSession {
       text: publicReply,
       thought: exclusiveThought,
       targetPlayerId: playerId,
-      targetPlayerName: player.name,
+      targetPlayerName: targetName,
       delta: totalDelta,
       crit: Boolean(options?.crit),
       emotion,
@@ -419,13 +511,14 @@ export class GameSession {
     if (this.winnerId === null && player.sympathy >= SYMPATHY_MAX) {
       this.winnerId = playerId;
       this.phase = 'gameover';
+      this.activeTurnPlayerId = null;
       this.activeWave = null;
       this.emotion = 'blush';
       won = true;
       this.pushMessage({
         id: randomUUID(),
         kind: 'system',
-        text: `ПОБЕДА! ${player.name} набрал +${player.sympathy} и получает поцелуй от НЕЙРО.МИЛФЫ!`,
+        text: `ПОБЕДА! ${targetName} набрал +${player.sympathy} и получает поцелуй от НЕЙРО.МИЛФЫ!`,
         timestamp: now + 2,
       });
     }
@@ -519,6 +612,7 @@ export class GameSession {
         if (p.sympathy >= SYMPATHY_MAX) {
           this.winnerId = id;
           this.phase = 'gameover';
+          this.activeTurnPlayerId = null;
           this.emotion = 'blush';
           this.pushMessage({
             id: randomUUID(),
@@ -530,20 +624,25 @@ export class GameSession {
       }
     }
 
+    const attackerId = this.activeWave.attackerPlayerId;
     this.activeWave = null;
     if (this.winnerId === null) {
       this.phase = 'action';
+      const nextTurn = this.advanceTurn(attackerId);
+      const nextName = nextTurn ? this.players[nextTurn].name : '';
       if (cleanDodgers.length > 0) {
-        this.bannerText = `БЕЗ ЦАРАПИН! ${cleanDodgers.join(', ')} (+5)`;
+        this.bannerText = nextName
+          ? `БЕЗ ЦАРАПИН! ${cleanDodgers.join(', ')} (+5) · Ходит ${nextName}`
+          : `БЕЗ ЦАРАПИН! ${cleanDodgers.join(', ')} (+5)`;
       } else {
-        this.bannerText = 'Твой ход! Выбери действие.';
+        this.bannerText = nextName ? `Ходит ${nextName}!` : 'Твой ход! Выбери действие.';
       }
     }
     return true;
   }
 
   reset(): void {
-    this.players = createInitialPlayers(this.connectedCounts);
+    this.players = createInitialPlayers(this.connectedCounts, this.customNames);
     this.messages = [
       createWelcomeMessage(),
       {
@@ -558,12 +657,15 @@ export class GameSession {
     this.thinkingForPlayerId = null;
     this.roundCount = 0;
     this.phase = this.phase === 'lobby' ? 'lobby' : 'action';
+    this.activeTurnPlayerId = this.phase === 'lobby' ? null : this.findFirstOnlineSlot();
     this.emotion = 'neutral';
     this.activeWave = null;
     this.lastWavePattern = null;
     this.lastPlayerLine = null;
     this.lastBubble = null;
-    this.bannerText = 'Новый раунд! Покажи свой шарм.';
+    this.bannerText = this.activeTurnPlayerId
+      ? `Новый раунд! Первым ходит ${this.players[this.activeTurnPlayerId].name}.`
+      : 'Новый раунд! Покажи свой шарм.';
     this.epoch += 1;
   }
 

@@ -6,8 +6,10 @@ const BACKEND_URL = import.meta.env.VITE_BACKEND_URL?.trim() || undefined;
 
 export type RoomRejectReason = 'invalid_room' | 'room_full' | 'slot_taken' | 'server_full' | 'rate_limited' | null;
 
-export function useSocket(roomCode: string | null, preferredPlayerId: PlayerId | null) {
+export function useSocket(roomCode: string | null, preferredPlayerId: PlayerId | null, nickname: string) {
   const socketRef = useRef<Socket | null>(null);
+  const nicknameRef = useRef(nickname);
+  nicknameRef.current = nickname;
   const [state, setState] = useState<GameState | null>(null);
   const [assignedPlayerId, setAssignedPlayerId] = useState<PlayerId | null>(null);
   const [hearts, setHearts] = useState<Partial<Record<PlayerId, HeartPos>>>({});
@@ -38,9 +40,11 @@ export function useSocket(roomCode: string | null, preferredPlayerId: PlayerId |
 
     socket.on('connect', () => {
       setConnected(true);
+      const trimmedNick = nicknameRef.current.trim();
       socket.emit('room:join', {
         roomCode,
         ...(preferredPlayerId ? { playerId: preferredPlayerId } : {}),
+        ...(trimmedNick ? { nickname: trimmedNick } : {}),
       });
     });
 
@@ -90,6 +94,10 @@ export function useSocket(roomCode: string | null, preferredPlayerId: PlayerId |
     socketRef.current?.emit('room:start');
   }, []);
 
+  const updateNickname = useCallback((nextNick: string) => {
+    socketRef.current?.emit('room:nick', { nickname: nextNick });
+  }, []);
+
   const sendMessage = useCallback((text: string, crit = false) => {
     const trimmed = text.trim();
     if (!trimmed || !socketRef.current) return;
@@ -135,6 +143,7 @@ export function useSocket(roomCode: string | null, preferredPlayerId: PlayerId |
     notice,
     dismissNotice,
     startMatch,
+    updateNickname,
     sendMessage,
     sendAct,
     sendItem,

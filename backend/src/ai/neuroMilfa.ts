@@ -1,11 +1,11 @@
 import { DELTA_MAX, DELTA_MIN, clamp, deriveEmotion, isEmotion } from '../session';
 import { AiMode, ChatMessage, Emotion, NeuroMilfaResponse, PlayerId, PlayerState } from '../types';
 
-const DEFAULT_GROQ_MODEL = 'llama-3.3-70b-versatile';
+const DEFAULT_GROQ_MODEL = 'openai/gpt-oss-120b';
 const GROQ_ENDPOINT = 'https://api.groq.com/openai/v1/chat/completions';
 
 const DEFAULT_SYSTEM_PROMPT = `Ты — НЕЙРО.МИЛФА, харизматичная, ироничная, умная и слегка дерзкая аниме-героиня в стиле босса из Deltarune/Undertale в романтической веб-игре «Пикап НЕЙРО.МИЛФЫ».
-С тобой одновременно сражаются шармом трое игроков: Player1, Player2 и Player3. Первый на +100 симпатии получает поцелуй.
+С тобой одновременно сражаются шармом до трёх игроков (их ники приходят в каждом ходе). Первый на +100 симпатии получает поцелуй.
 
 Правила ответа:
 1. Отвечай ТОЛЬКО на русском языке, живо, ярко, с аниме-характером (лёгкий остроумный флирт PG-13, без пошлости).
@@ -56,26 +56,33 @@ export async function generateNeuroMilfaResponse(
 
 async function callGroqApi(input: GenerateInput, config: AiConfig): Promise<NeuroMilfaResponse> {
   const scoreboard = Object.values(input.players)
-    .map((p) => `${p.name}: ${p.sympathy > 0 ? '+' : ''}${p.sympathy} (HP ${p.hp})`)
+    .map((p) => `Player${p.id} (${JSON.stringify(p.name)}): ${p.sympathy > 0 ? '+' : ''}${p.sympathy} (HP ${p.hp})`)
     .join(', ');
 
   const historyLines = input.history
     .filter((m) => m.kind !== 'system')
     .slice(-10)
     .map((m) => {
-      if (m.kind === 'player') return `${m.playerName}: ${m.text}`;
-      if (m.kind === 'reply') return `НЕЙРО.МИЛФА -> ${m.targetPlayerName}: ${m.text} (${formatDelta(m.sympathyDelta)})`;
-      return `[Мысль про ${m.targetPlayerName}]: ${m.text}`;
+      if (m.kind === 'player') return `Player${m.playerId} (${JSON.stringify(m.playerName)}): ${m.text}`;
+      if (m.kind === 'reply') {
+        return `НЕЙРО.МИЛФА -> Player${m.targetPlayerId} (${JSON.stringify(m.targetPlayerName)}): ${m.text} (${formatDelta(m.sympathyDelta)})`;
+      }
+      return `[Мысль про Player${m.targetPlayerId} (${JSON.stringify(m.targetPlayerName)})]: ${m.text}`;
     })
     .join('\n');
 
+  const activeName = input.players[input.playerId]?.name || `Player${input.playerId}`;
   const userPrompt = [
     `Текущая таблица: ${scoreboard}`,
     historyLines ? `Недавний контекст:\n${historyLines}` : 'Начало боя.',
-    `Ходит: Player${input.playerId}`,
+    `Ходит: Player${input.playerId} (${JSON.stringify(activeName)})`,
     `Сообщение: """${input.message}"""`,
     'Сформируй JSON с ключами publicReply, exclusiveThought, sympathyDelta, emotion.',
   ].join('\n\n');
+
+  const isGptOss = /gpt-oss/i.test(config.model);
+  const isOtherReasoning = !isGptOss && /qwen3|deepseek-r1/i.test(config.model);
+  const supportsEffort = isGptOss || /qwen\/qwen3\.8/i.test(config.model);
 
   try {
     const response = await fetch(GROQ_ENDPOINT, {
@@ -86,9 +93,16 @@ async function callGroqApi(input: GenerateInput, config: AiConfig): Promise<Neur
       },
       body: JSON.stringify({
         model: config.model,
-        temperature: 0.85,
-        max_tokens: 340,
+        temperature: isGptOss || isOtherReasoning ? 0.7 : 0.85,
+        max_completion_tokens: 1200,
         response_format: { type: 'json_object' },
+        ...(isGptOss ? { reasoning_effort: 'low', include_reasoning: false } : {}),
+        ...(isOtherReasoning
+          ? {
+              reasoning_format: 'hidden',
+              ...(supportsEffort ? { reasoning_effort: 'low' } : {}),
+            }
+          : {}),
         messages: [
           { role: 'system', content: process.env.NEURO_MILFA_PROMPT?.trim() || DEFAULT_SYSTEM_PROMPT },
           { role: 'user', content: userPrompt },
@@ -105,11 +119,16 @@ async function callGroqApi(input: GenerateInput, config: AiConfig): Promise<Neur
     }
 
     const data = (await response.json()) as {
-      choices?: Array<{ message?: { content?: string } }>;
+      choices?: Array<{ finish_reason?: string; message?: { content?: string } }>;
     };
-    const rawContent = data.choices?.[0]?.message?.content?.trim();
+    const choice = data.choices?.[0];
+    const rawContent = choice?.message?.content?.trim();
     if (!rawContent) {
-      throw new Error('Groq API вернул пустой ответ.');
+      const reasonSuffix = choice?.finish_reason === 'length' ? ' (превышен лимит токенов)' : '';
+      throw new Error(`Groq API вернул пустой ответ${reasonSuffix}.`);
+    }
+    if (choice?.finish_reason === 'length') {
+      console.warn('[AI] Groq response truncated (finish_reason=length)');
     }
 
     return parseAiJson(rawContent);

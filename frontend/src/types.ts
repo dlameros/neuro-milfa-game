@@ -121,6 +121,7 @@ export interface GameState {
   aiModel: string;
   roundCount: number;
   phase: BattlePhase;
+  activeTurnPlayerId: PlayerId | null;
   emotion: Emotion;
   activeWave: ActiveWave | null;
   lastPlayerLine: LastPlayerLine | null;

@@ -11,6 +11,8 @@ export function ActionMenu({
   player,
   phase,
   connected,
+  isMyTurn,
+  activeTurnPlayerName,
   onSendPickup,
   onAct,
   onItem,
@@ -19,6 +21,8 @@ export function ActionMenu({
   player: PlayerState;
   phase: BattlePhase;
   connected: boolean;
+  isMyTurn: boolean;
+  activeTurnPlayerName: string | null;
   onSendPickup: (text: string, crit: boolean) => void;
   onAct: (actId: ActId) => void;
   onItem: (itemId: ItemId) => void;
@@ -31,7 +35,7 @@ export function ActionMenu({
   const onSendPickupRef = useRef(onSendPickup);
   const isActionableRef = useRef(false);
 
-  const isActionable = connected && phase === 'action';
+  const isActionable = connected && phase === 'action' && isMyTurn;
   const kissReady = player.sympathy >= 85;
 
   pickupTextRef.current = pickupText;
@@ -122,7 +126,11 @@ export function ActionMenu({
           ? 'ХОД СОПЕРНИЦЫ'
           : phase === 'gameover'
             ? 'БОЙ ОКОНЧЕН'
-            : null;
+            : !isMyTurn
+              ? activeTurnPlayerName
+                ? `ХОД: ${activeTurnPlayerName}`
+                : 'ЧУЖОЙ ХОД'
+              : null;
 
   const baseCmdClass = (active: boolean) =>
     !isActionable
@@ -321,7 +329,7 @@ export function ActionMenu({
       {statusLabel && (
         <div className="py-0.5 text-center">
           <span
-            className={`font-pixel text-[10px] uppercase tracking-[0.18em] ${
+            className={`font-pixel inline-block max-w-full truncate align-bottom text-[10px] uppercase tracking-[0.18em] ${
               phase === 'dodge' ? 'text-[#ff3b6b]' : 'text-zinc-400'
             }`}
           >

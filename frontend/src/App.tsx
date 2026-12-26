@@ -11,6 +11,33 @@ import { Emotion, PLAYER_ACCENTS, PlayerId, PlayerState } from './types';
 
 const PLAYER_OPTIONS: PlayerId[] = ['1', '2', '3'];
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const NICK_STORAGE_KEY = 'neuro-milfa-nickname';
+const MAX_NICK_LEN = 16;
+
+function clipNick(raw: string): string {
+  return Array.from(raw).slice(0, MAX_NICK_LEN).join('');
+}
+
+function readSavedNickname(): string {
+  try {
+    return clipNick(window.localStorage.getItem(NICK_STORAGE_KEY) ?? '');
+  } catch {
+    return '';
+  }
+}
+
+function saveNickname(value: string): void {
+  try {
+    const trimmed = clipNick(value.trim());
+    if (trimmed) {
+      window.localStorage.setItem(NICK_STORAGE_KEY, trimmed);
+    } else {
+      window.localStorage.removeItem(NICK_STORAGE_KEY);
+    }
+  } catch {
+    // ignore storage quota/privacy restrictions
+  }
+}
 
 const EMOTION_LABELS: Record<Emotion, string> = {
   blush: 'смущена',
@@ -77,6 +104,8 @@ export default function App() {
   );
   const [roomCode, setRoomCode] = useState<string | null>(initialRoom);
   const [preferredPlayer, setPreferredPlayer] = useState<PlayerId | null>(initialPreferred);
+  const [nickname, setNickname] = useState<string>(() => readSavedNickname());
+  const [nickSaved, setNickSaved] = useState(false);
   const [joinInput, setJoinInput] = useState('');
   const [joinError, setJoinError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
@@ -91,6 +120,7 @@ export default function App() {
     notice,
     dismissNotice,
     startMatch,
+    updateNickname,
     sendMessage,
     sendAct,
     sendItem,
@@ -99,7 +129,7 @@ export default function App() {
     sendGraze,
     sendHit,
     resetGame,
-  } = useSocket(roomCode, preferredPlayer);
+  } = useSocket(roomCode, preferredPlayer, nickname);
 
   const playerId = assignedPlayerId;
   const heartsRef = useRef(hearts);
@@ -303,12 +333,31 @@ export default function App() {
     hasSyncedRef.current = false;
     setVfxEvent(null);
     setPreferredPlayer(null);
+    setNickSaved(false);
     setRoomCode(clean);
+  };
+
+  const handleNicknameChange = (value: string) => {
+    const clipped = clipNick(value);
+    setNickname(clipped);
+    setNickSaved(false);
+  };
+
+  const handleLobbyNickSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    if (!connected) return;
+    const trimmed = clipNick(nickname.trim());
+    setNickname(trimmed);
+    saveNickname(trimmed);
+    updateNickname(trimmed);
+    sound.playMenuTick();
+    setNickSaved(true);
   };
 
   const handleCreateRoom = () => {
     sound.unlock();
     sound.playSelect();
+    saveNickname(nickname);
     navigateToRoom(generateRoomCode());
   };
 
@@ -321,6 +370,7 @@ export default function App() {
     }
     sound.unlock();
     sound.playSelect();
+    saveNickname(nickname);
     setJoinError(null);
     navigateToRoom(clean);
   };
@@ -350,6 +400,7 @@ export default function App() {
     hasSyncedRef.current = false;
     setVfxEvent(null);
     setPreferredPlayer(null);
+    setNickSaved(false);
     setRoomCode(null);
   };
 
@@ -370,10 +421,25 @@ export default function App() {
             Комната на 3 игроков. Кидай одну ссылку друзьям — как все зайдут, стартуем.
           </p>
 
+          <div className="mt-6 text-left">
+            <label htmlFor="entry-nick" className="font-pixel mb-1.5 block text-[9px] uppercase text-zinc-400">
+              Твой ник (необязательно)
+            </label>
+            <input
+              id="entry-nick"
+              type="text"
+              value={nickname}
+              onChange={(e) => handleNicknameChange(e.target.value)}
+              maxLength={MAX_NICK_LEN * 2}
+              placeholder="Player1 / твой ник"
+              className="w-full rounded-none border-2 border-zinc-500 bg-black px-4 py-2.5 text-center font-mono text-sm font-bold text-white placeholder-zinc-500 outline-none focus:border-[#ff3b6b]"
+            />
+          </div>
+
           <button
             type="button"
             onClick={handleCreateRoom}
-            className="font-pixel mt-7 w-full rounded-none border-[3px] border-[#ff3b6b] bg-[#ff3b6b] px-6 py-4 text-xs uppercase text-black transition hover:bg-black hover:text-[#ff3b6b]"
+            className="font-pixel mt-4 w-full rounded-none border-[3px] border-[#ff3b6b] bg-[#ff3b6b] px-6 py-4 text-xs uppercase text-black transition hover:bg-black hover:text-[#ff3b6b]"
           >
             Создать комнату
           </button>
@@ -559,16 +625,17 @@ export default function App() {
                   >
                     {PLAYER_ACCENTS[id].symbol}
                   </span>
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex max-w-full items-center gap-1.5">
                     <span
-                      className={`font-pixel text-[11px] uppercase ${
+                      className={`font-pixel truncate text-[11px] uppercase ${
                         slot.connected ? 'text-white' : 'text-zinc-500'
                       }`}
+                      title={slot.name}
                     >
-                      Player{id}
+                      {slot.name}
                     </span>
                     {isMe && (
-                      <span className="font-pixel bg-[#ff3b6b] px-1 py-0.5 text-[8px] text-black">
+                      <span className="font-pixel shrink-0 bg-[#ff3b6b] px-1 py-0.5 text-[8px] text-black">
                         ВЫ
                       </span>
                     )}
@@ -584,6 +651,28 @@ export default function App() {
               );
             })}
           </div>
+
+          <form onSubmit={handleLobbyNickSubmit} className="mt-5 flex w-full flex-col gap-2 sm:flex-row sm:items-center">
+            <label htmlFor="lobby-nick" className="font-pixel shrink-0 text-[9px] uppercase text-zinc-400">
+              Твой ник
+            </label>
+            <input
+              id="lobby-nick"
+              type="text"
+              value={nickname}
+              onChange={(e) => handleNicknameChange(e.target.value)}
+              maxLength={MAX_NICK_LEN * 2}
+              placeholder={`Player${playerId}`}
+              className="min-w-0 flex-1 rounded-none border-2 border-zinc-600 bg-black px-3 py-2 font-mono text-xs font-bold text-white placeholder-zinc-500 outline-none focus:border-[#ff3b6b]"
+            />
+            <button
+              type="submit"
+              disabled={!connected}
+              className="font-pixel shrink-0 rounded-none border-2 border-zinc-400 bg-black px-3.5 py-2 text-[9px] uppercase text-white transition hover:border-[#ff3b6b] hover:text-[#ff3b6b] disabled:opacity-40"
+            >
+              {nickSaved ? 'ОК ✓' : 'Применить'}
+            </button>
+          </form>
 
           <div className="mt-6 flex w-full flex-col gap-2.5 sm:flex-row">
             <div className="flex min-w-0 flex-1 items-center border-2 border-zinc-600 bg-black px-3 py-2 text-left text-xs text-zinc-300">
@@ -617,6 +706,9 @@ export default function App() {
 
   // 5) Active Battle Stage
   const me = players[playerId];
+  const activeTurnPlayerId = state.activeTurnPlayerId ?? null;
+  const isMyTurn = activeTurnPlayerId === null || activeTurnPlayerId === playerId;
+  const activeTurnPlayerName = activeTurnPlayerId ? players[activeTurnPlayerId].name : null;
   const emotion: Emotion = state.emotion ?? 'neutral';
   const winner = state.winnerId ? players[state.winnerId] : null;
   const isTyping = Boolean(lastBubble) && typedCount < fullBubbleText.length;
@@ -676,9 +768,12 @@ export default function App() {
             {muted ? '🔇' : '🔊'}
           </button>
 
-          <span className="hidden border-2 border-zinc-600 px-2.5 py-1 font-mono text-xs font-bold text-white sm:inline-flex sm:items-center sm:gap-1.5">
-            <span className="text-[#ff3b6b]">{PLAYER_ACCENTS[playerId].symbol}</span>
-            {me.name}
+          <span
+            className="hidden max-w-[180px] border-2 border-zinc-600 px-2.5 py-1 font-mono text-xs font-bold text-white sm:inline-flex sm:items-center sm:gap-1.5"
+            title={me.name}
+          >
+            <span className="shrink-0 text-[#ff3b6b]">{PLAYER_ACCENTS[playerId].symbol}</span>
+            <span className="truncate">{me.name}</span>
           </span>
 
           <button
@@ -734,7 +829,7 @@ export default function App() {
               <div className="flex flex-1 flex-col justify-center">
                 <p className="text-base leading-relaxed text-zinc-200">
                   * НЕЙРО.МИЛФА оценивает ход
-                  {state.thinkingForPlayerId ? ` Player${state.thinkingForPlayerId}` : ''}…
+                  {state.thinkingForPlayerId ? ` ${players[state.thinkingForPlayerId].name}` : ''}…
                 </p>
               </div>
             ) : lastBubble ? (
@@ -845,12 +940,15 @@ export default function App() {
           <PartyHud
             players={players}
             currentPlayerId={playerId}
+            activeTurnPlayerId={activeTurnPlayerId}
             winnerId={state.winnerId ?? null}
           />
           <ActionMenu
             player={me}
             phase={phase}
             connected={connected}
+            isMyTurn={isMyTurn}
+            activeTurnPlayerName={activeTurnPlayerName}
             onSendPickup={sendMessage}
             onAct={sendAct}
             onItem={sendItem}

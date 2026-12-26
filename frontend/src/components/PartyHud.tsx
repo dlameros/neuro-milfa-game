@@ -5,10 +5,12 @@ const ORDERED_IDS: PlayerId[] = ['1', '2', '3'];
 export function PartyHud({
   players,
   currentPlayerId,
+  activeTurnPlayerId,
   winnerId,
 }: {
   players: Record<PlayerId, PlayerState>;
   currentPlayerId: PlayerId;
+  activeTurnPlayerId: PlayerId | null;
   winnerId: PlayerId | null;
 }) {
   const maxSympathy = Math.max(...ORDERED_IDS.map((id) => players[id].sympathy));
@@ -19,6 +21,7 @@ export function PartyHud({
         const player = players[id];
         const accent = PLAYER_ACCENTS[id];
         const isMe = id === currentPlayerId;
+        const isTurn = winnerId === null && activeTurnPlayerId === id;
         const isWinner = winnerId === id;
         const isLeader = !isWinner && maxSympathy > 0 && player.sympathy === maxSympathy;
 
@@ -39,11 +42,13 @@ export function PartyHud({
           ? '#facc15'
           : player.knockedOutInWave
             ? '#ff3b6b'
-            : isMe
-              ? '#ffffff'
-              : player.connected
-                ? '#a1a1aa'
-                : '#3f3f46';
+            : isTurn
+              ? '#facc15'
+              : isMe
+                ? '#ffffff'
+                : player.connected
+                  ? '#a1a1aa'
+                  : '#3f3f46';
 
         return (
           <div
@@ -70,6 +75,11 @@ export function PartyHud({
                 {isMe && (
                   <span className="font-pixel shrink-0 bg-[#ff3b6b] px-1.5 py-0.5 text-[9px] uppercase text-black">
                     ВЫ
+                  </span>
+                )}
+                {isTurn && (
+                  <span className="font-pixel shrink-0 bg-[#facc15] px-1.5 py-0.5 text-[9px] uppercase text-black">
+                    ХОД
                   </span>
                 )}
                 {isWinner ? (
