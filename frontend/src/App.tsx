@@ -95,6 +95,7 @@ export default function App() {
   // Typewriter dialogue box state
   const [typedCount, setTypedCount] = useState(0);
   const typedForTsRef = useRef<number | null>(null);
+  const typewriterTimerRef = useRef<number | null>(null);
 
   const lastBubble = state?.lastBubble ?? null;
   const fullBubbleText = lastBubble?.text ?? '';
@@ -139,6 +140,11 @@ export default function App() {
 
   // Animate typewriter whenever a new lastBubble arrives
   useEffect(() => {
+    if (typewriterTimerRef.current !== null) {
+      window.clearInterval(typewriterTimerRef.current);
+      typewriterTimerRef.current = null;
+    }
+
     if (!lastBubble || bubbleTimestamp === null) {
       typedForTsRef.current = null;
       setTypedCount(0);
@@ -154,7 +160,7 @@ export default function App() {
     setTypedCount(0);
 
     const stepMs = text.length > 140 ? 18 : 24;
-    const timer = window.setInterval(() => {
+    typewriterTimerRef.current = window.setInterval(() => {
       index += 1;
       setTypedCount(index);
 
@@ -163,15 +169,25 @@ export default function App() {
         sound.playVoiceBlip(emotionForBlip);
       }
 
-      if (index >= text.length) {
-        window.clearInterval(timer);
+      if (index >= text.length && typewriterTimerRef.current !== null) {
+        window.clearInterval(typewriterTimerRef.current);
+        typewriterTimerRef.current = null;
       }
     }, stepMs);
 
-    return () => window.clearInterval(timer);
+    return () => {
+      if (typewriterTimerRef.current !== null) {
+        window.clearInterval(typewriterTimerRef.current);
+        typewriterTimerRef.current = null;
+      }
+    };
   }, [bubbleTimestamp, lastBubble?.text, lastBubble?.emotion]);
 
   const handleSkipTypewriter = () => {
+    if (typewriterTimerRef.current !== null) {
+      window.clearInterval(typewriterTimerRef.current);
+      typewriterTimerRef.current = null;
+    }
     if (lastBubble && typedCount < fullBubbleText.length) {
       setTypedCount(fullBubbleText.length);
     }

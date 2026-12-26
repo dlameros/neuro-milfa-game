@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { sound } from './sound';
 
 interface TimingBarProps {
@@ -13,37 +13,90 @@ export function TimingBar({ phrasePreview, onComplete, onCancel }: TimingBarProp
   const [pos, setPos] = useState(0); // 0..100
   const [resolved, setResolved] = useState<'crit' | 'normal' | null>(null);
 
+  const posRef = useRef(0);
+  const resolvedRef = useRef<'crit' | 'normal' | null>(null);
+  const finishedRef = useRef(false);
+  const rafRef = useRef<number | null>(null);
+  const autoTimeoutRef = useRef<number | null>(null);
+  const strikeTimeoutRef = useRef<number | null>(null);
+  const onCompleteRef = useRef(onComplete);
+  const onCancelRef = useRef(onCancel);
+  onCompleteRef.current = onComplete;
+  onCancelRef.current = onCancel;
+
+  const clearTimers = useCallback(() => {
+    if (rafRef.current !== null) {
+      cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    }
+    if (autoTimeoutRef.current !== null) {
+      window.clearTimeout(autoTimeoutRef.current);
+      autoTimeoutRef.current = null;
+    }
+    if (strikeTimeoutRef.current !== null) {
+      window.clearTimeout(strikeTimeoutRef.current);
+      strikeTimeoutRef.current = null;
+    }
+  }, []);
+
   useEffect(() => {
-    let raf = 0;
+    finishedRef.current = false;
+    resolvedRef.current = null;
     const start = performance.now();
 
     const tick = (now: number) => {
+      if (resolvedRef.current !== null || finishedRef.current) return;
       const elapsed = now - start;
       if (elapsed >= CYCLE_MS * 2.1) {
+        clearTimers();
+        resolvedRef.current = 'normal';
         setResolved('normal');
         sound.playSelect();
-        window.setTimeout(() => onComplete(false), 320);
+        autoTimeoutRef.current = window.setTimeout(() => {
+          autoTimeoutRef.current = null;
+          if (!finishedRef.current) {
+            finishedRef.current = true;
+            onCompleteRef.current(false);
+          }
+        }, 320);
         return;
       }
       const phase = (elapsed % CYCLE_MS) / CYCLE_MS;
       const pingPong = phase < 0.5 ? phase * 2 : (1 - phase) * 2;
-      setPos(pingPong * 100);
-      raf = requestAnimationFrame(tick);
+      const nextPos = pingPong * 100;
+      posRef.current = nextPos;
+      setPos(nextPos);
+      rafRef.current = requestAnimationFrame(tick);
     };
 
-    raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
-  }, [onComplete]);
+    rafRef.current = requestAnimationFrame(tick);
+    return clearTimers;
+  }, [clearTimers]);
 
-  const strike = () => {
-    if (resolved) return;
-    const dist = Math.abs(pos - 50);
+  const strike = useCallback(() => {
+    if (resolvedRef.current !== null || finishedRef.current) return;
+    clearTimers();
+    const dist = Math.abs(posRef.current - 50);
     const isCrit = dist <= 13;
+    resolvedRef.current = isCrit ? 'crit' : 'normal';
     setResolved(isCrit ? 'crit' : 'normal');
     if (isCrit) sound.playCrit();
     else sound.playSelect();
-    window.setTimeout(() => onComplete(isCrit), 380);
-  };
+    strikeTimeoutRef.current = window.setTimeout(() => {
+      strikeTimeoutRef.current = null;
+      if (!finishedRef.current) {
+        finishedRef.current = true;
+        onCompleteRef.current(isCrit);
+      }
+    }, 380);
+  }, [clearTimers]);
+
+  const cancel = useCallback(() => {
+    if (finishedRef.current) return;
+    finishedRef.current = true;
+    clearTimers();
+    onCancelRef.current();
+  }, [clearTimers]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -52,12 +105,12 @@ export function TimingBar({ phrasePreview, onComplete, onCancel }: TimingBarProp
         strike();
       } else if (e.code === 'Escape') {
         e.preventDefault();
-        onCancel();
+        cancel();
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  });
+  }, [strike, cancel]);
 
   return (
     <div

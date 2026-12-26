@@ -172,7 +172,7 @@ function isItemId(v: unknown): v is ItemId {
   return v === 'champagne' || v === 'poem' || v === 'poker_face';
 }
 
-function handleAct(playerId: PlayerId, actId: ActId): void {
+function handleAct(playerId: PlayerId, actId: ActId, socketId: string): void {
   enqueueTurn(playerId, async () => {
     const player = session.getPlayer(playerId);
     let reply = '';
@@ -198,7 +198,7 @@ function handleAct(playerId: PlayerId, actId: ActId): void {
       session.addPlayerMessage(playerId, '[ПРИЁМ: Самоирония] Изящно пошутил над собой и разрядил обстановку.');
     } else if (actId === 'tease_rival') {
       if (!session.spendTp(playerId, 25)) {
-        io.emit('error:notice', { message: 'Нужно 25 TP для приёма «Подколоть соперника»! Грейзи пули!' });
+        io.to(socketId).emit('error:notice', { message: 'Нужно 25 TP для приёма «Подколоть соперника»! Грейзи пули!' });
         return;
       }
       const rivals = PLAYER_IDS.filter((id) => id !== playerId).map((id) => session.getPlayer(id));
@@ -212,7 +212,7 @@ function handleAct(playerId: PlayerId, actId: ActId): void {
       session.addPlayerMessage(playerId, `[ПРИЁМ: Подколоть] Изящно уколол ${target.name} на глазах у всех.`);
     } else if (actId === 'deep_gaze') {
       if (!session.spendTp(playerId, 50)) {
-        io.emit('error:notice', { message: 'Нужно 50 TP для приёма «Взгляд в глаза»! Грейзи пули!' });
+        io.to(socketId).emit('error:notice', { message: 'Нужно 50 TP для приёма «Взгляд в глаза»! Грейзи пули!' });
         return;
       }
       delta = 14;
@@ -233,11 +233,11 @@ function handleAct(playerId: PlayerId, actId: ActId): void {
   });
 }
 
-function handleItem(playerId: PlayerId, itemId: ItemId): void {
+function handleItem(playerId: PlayerId, itemId: ItemId, socketId: string): void {
   if (session.getWinnerId() !== null || session.getPhase() !== 'action') return;
   const player = session.getPlayer(playerId);
   if (!session.useItem(playerId, itemId)) {
-    io.emit('error:notice', { message: 'Этот предмет уже израсходован!' });
+    io.to(socketId).emit('error:notice', { message: 'Этот предмет уже израсходован!' });
     return;
   }
 
@@ -345,13 +345,13 @@ io.on('connection', (socket) => {
     const playerId = session.getPlayerIdForSocket(socket.id);
     if (!playerId || !isActId(payload?.actId)) return;
     if (session.getWinnerId() !== null || session.getPhase() !== 'action') return;
-    handleAct(playerId, payload.actId);
+    handleAct(playerId, payload.actId, socket.id);
   });
 
   socket.on('battle:item', (payload: { itemId?: unknown }) => {
     const playerId = session.getPlayerIdForSocket(socket.id);
     if (!playerId || !isItemId(payload?.itemId)) return;
-    handleItem(playerId, payload.itemId);
+    handleItem(playerId, payload.itemId, socket.id);
   });
 
   socket.on('battle:kiss', () => {
