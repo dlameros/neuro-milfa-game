@@ -647,16 +647,16 @@ export function BulletArena({
       </div>
 
       {/* Timer bar */}
-      <div className="mb-1 h-1.5 w-full overflow-hidden rounded-full bg-white/10">
+      <div className="mb-1.5 h-1.5 w-full border border-zinc-700 bg-black">
         <div
           ref={progressRef}
-          className="h-full bg-gradient-to-r from-rose-500 via-amber-300 to-fuchsia-400"
+          className="h-full bg-amber-300"
           style={{ width: '100%' }}
         />
       </div>
 
-      {/* Iconic white/rose Deltarune battle box */}
-      <div className="relative overflow-hidden rounded-sm border-[3px] border-white bg-black shadow-[0_0_28px_rgba(244,63,94,0.3)]">
+      {/* Crisp minimalist Deltarune battle box */}
+      <div className="relative overflow-hidden rounded-none border-[3px] border-white bg-black">
         <canvas
           ref={canvasRef}
           className="block aspect-[480/216] w-full cursor-crosshair touch-none"
