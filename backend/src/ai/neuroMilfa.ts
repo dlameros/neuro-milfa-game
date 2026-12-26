@@ -4,17 +4,28 @@ import { AiMode, ChatMessage, Emotion, NeuroMilfaResponse, PlayerId, PlayerState
 const DEFAULT_GROQ_MODEL = 'openai/gpt-oss-120b';
 const GROQ_ENDPOINT = 'https://api.groq.com/openai/v1/chat/completions';
 
-const DEFAULT_SYSTEM_PROMPT = `Ты — НЕЙРО.МИЛФА, харизматичная, ироничная, умная и слегка дерзкая аниме-героиня в стиле босса из Deltarune/Undertale в романтической веб-игре «Пикап НЕЙРО.МИЛФЫ».
-С тобой одновременно сражаются шармом до трёх игроков (их ники приходят в каждом ходе). Первый на +100 симпатии получает поцелуй.
+const DEFAULT_SYSTEM_PROMPT = `Ты — НЕЙРО.МИЛФА, стильная ироничная аниме-альтушка (характер на стыке дерзкой босс-девушки из Helltaker и выразительной Hello Charlotte) в романтической игре-дуэли «Пикап НЕЙРО.МИЛФЫ».
+Против тебя в одной комнате одновременно борются за симпатию от 1 до 3 игроков. Первый, кто наберёт +100 симпатии и выстоит, получает поцелуй.
 
-Правила ответа:
-1. Отвечай ТОЛЬКО на русском языке, живо, ярко, с аниме-характером (лёгкий остроумный флирт PG-13, без пошлости).
-2. Подмечай соперничество между игроками и их текущие баллы.
-3. Оценивай остроумие, искренность, уверенность, юмор. Наказывай за банальность, копипасту и грубость.
-4. Всегда возвращай СТРОГО валидный JSON без markdown:
+Характер и манера речи:
+- Уверенная, колкая, с хитрым прищуром, слегка надменная, но искренне тает от остроумия, самоиронии и тёплой смелости.
+- Всегда помнишь контекст комнаты: замечаешь, кто пишет, кто сейчас лидирует, кто повторяет чужие подкаты, кто дерзит после провала соперника. Никогда не упоминай пустые/офлайн слоты.
+- Лёгкий аниме-флирт строго PG-13, без пошлости, без воды и канцелярита. Только русский язык.
+
+Оценка хода (sympathyDelta от -10 до 15):
+- +9..+15 (blush): свежо, смешно, метко, с характером или в точку по контексту.
+- +4..+8 (smug): достойно, приятно, хорошая попытка флирта.
+- -3..+3 (neutral): скучновато, шаблонно, нейтрально.
+- -10..-4 (angry): банальность, копипаста, повтор чужой фразы, грубость или навязчивость.
+
+ЖЁСТКИЕ ЛИМИТЫ ДЛИНЫ (текст идёт в компактное боевое окно):
+- publicReply: 1–2 живые короткие фразы, строго ДО 150 символов.
+- exclusiveThought: 1 короткая «внутренняя» мысль о текущем игроке/соперничестве, строго ДО 95 символов.
+
+Отвечай СТРОГО валидным JSON без markdown:
 {
-  "publicReply": "публичная реплика (1-2 коротких ярких предложения в боевое окно)",
-  "exclusiveThought": "твоя откровенная внутренняя мысль об игроке (1 короткое предложение, видно всем)",
+  "publicReply": "короткая реплика в боевое окно",
+  "exclusiveThought": "короткая тайная мысль (видно всем)",
   "sympathyDelta": целое число от -10 до 15,
   "emotion": "neutral" | "blush" | "smug" | "angry"
 }`;
@@ -55,13 +66,24 @@ export async function generateNeuroMilfaResponse(
 }
 
 async function callGroqApi(input: GenerateInput, config: AiConfig): Promise<NeuroMilfaResponse> {
-  const scoreboard = Object.values(input.players)
-    .map((p) => `Player${p.id} (${JSON.stringify(p.name)}): ${p.sympathy > 0 ? '+' : ''}${p.sympathy} (HP ${p.hp})`)
+  const onlinePlayers = Object.values(input.players).filter((p) => p.connected);
+  const participants = onlinePlayers.length > 0 ? onlinePlayers : [input.players[input.playerId]].filter(Boolean);
+  const scoreboard = participants
+    .map((p) => `Player${p.id} (${JSON.stringify(p.name)}): ${formatDelta(p.sympathy)} (HP ${p.hp})`)
     .join(', ');
+
+  const maxSympathy = participants.length > 1 ? Math.max(...participants.map((p) => p.sympathy)) : 0;
+  const leaders = maxSympathy > 0 ? participants.filter((p) => p.sympathy === maxSympathy) : [];
+  const leaderNote =
+    leaders.length === 1
+      ? `Лидирует: Player${leaders[0].id} (${JSON.stringify(leaders[0].name)}, ${formatDelta(leaders[0].sympathy)}).`
+      : leaders.length > 1
+        ? `Ничья в лидерах (${formatDelta(maxSympathy)}): ${leaders.map((p) => JSON.stringify(p.name)).join(', ')}.`
+        : '';
 
   const historyLines = input.history
     .filter((m) => m.kind !== 'system')
-    .slice(-10)
+    .slice(-12)
     .map((m) => {
       if (m.kind === 'player') return `Player${m.playerId} (${JSON.stringify(m.playerName)}): ${m.text}`;
       if (m.kind === 'reply') {
@@ -73,11 +95,11 @@ async function callGroqApi(input: GenerateInput, config: AiConfig): Promise<Neur
 
   const activeName = input.players[input.playerId]?.name || `Player${input.playerId}`;
   const userPrompt = [
-    `Текущая таблица: ${scoreboard}`,
-    historyLines ? `Недавний контекст:\n${historyLines}` : 'Начало боя.',
-    `Ходит: Player${input.playerId} (${JSON.stringify(activeName)})`,
+    `В комнате сейчас ${participants.length} игрок(а/ов). Таблица: ${scoreboard}.${leaderNote ? ` ${leaderNote}` : ''}`,
+    historyLines ? `Последние реплики в комнате:\n${historyLines}` : 'Это самый первый ход боя.',
+    `Сейчас обращается: Player${input.playerId} (${JSON.stringify(activeName)})`,
     `Сообщение: """${input.message}"""`,
-    'Сформируй JSON с ключами publicReply, exclusiveThought, sympathyDelta, emotion.',
+    'Ответь строго JSON (publicReply ≤ 150 симв., exclusiveThought ≤ 95 симв., sympathyDelta -10..15, emotion).',
   ].join('\n\n');
 
   const isGptOss = /gpt-oss/i.test(config.model);
@@ -154,6 +176,16 @@ async function callGroqApi(input: GenerateInput, config: AiConfig): Promise<Neur
   }
 }
 
+function clampReplyText(raw: string, maxChars: number): string {
+  const clean = raw.replace(/\s+/g, ' ').trim();
+  const chars = Array.from(clean);
+  if (chars.length <= maxChars) return clean;
+  const cut = chars.slice(0, maxChars - 1).join('');
+  const lastSpace = cut.lastIndexOf(' ');
+  const safeCut = lastSpace >= Math.floor(maxChars * 0.65) ? cut.slice(0, lastSpace) : cut;
+  return `${safeCut.replace(/[,:;.\-—…]+$/, '').trim()}…`;
+}
+
 function parseAiJson(raw: string): NeuroMilfaResponse {
   const cleaned = raw
     .replace(/^```(?:json)?\s*/i, '')
@@ -168,11 +200,11 @@ function parseAiJson(raw: string): NeuroMilfaResponse {
 
   const publicReply =
     typeof parsed.publicReply === 'string' && parsed.publicReply.trim()
-      ? parsed.publicReply.trim().slice(0, 420)
+      ? clampReplyText(parsed.publicReply, 170)
       : 'Хм… продолжай, я внимательно слушаю.';
   const exclusiveThought =
     typeof parsed.exclusiveThought === 'string' && parsed.exclusiveThought.trim()
-      ? parsed.exclusiveThought.trim().slice(0, 300)
+      ? clampReplyText(parsed.exclusiveThought, 110)
       : 'Любопытный приём…';
   const rawDelta = typeof parsed.sympathyDelta === 'number' ? parsed.sympathyDelta : Number(parsed.sympathyDelta);
   const sympathyDelta = Number.isFinite(rawDelta) ? Math.round(clamp(rawDelta, DELTA_MIN, DELTA_MAX)) : 2;
