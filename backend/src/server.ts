@@ -1,17 +1,22 @@
 import 'dotenv/config';
-import express from 'express';
-import http from 'http';
 import cors from 'cors';
-import { Server } from 'socket.io';
-import { GameSession, PLAYER_IDS, clamp, isPlayerId } from './session';
+import express from 'express';
+import fs from 'fs';
+import http from 'http';
+import path from 'path';
+import { Server, Socket } from 'socket.io';
 import { generateNeuroMilfaResponse, getAiConfig } from './ai/neuroMilfa';
-import { ActId, Emotion, HeartPos, ItemId, PlayerId } from './types';
+import { RoomContext, RoomManager, normalizeRoomCode } from './rooms';
+import { PLAYER_IDS, clamp, isPlayerId } from './session';
+import { ActId, Emotion, ItemId, PlayerId } from './types';
 
 const PORT = Number(process.env.PORT) || 3001;
 const MAX_MESSAGE_LENGTH = 500;
 const MIN_MESSAGE_INTERVAL_MS = 600;
+const MIN_CREATE_ROOM_INTERVAL_MS = 350;
 const MIN_HIT_INTERVAL_MS = 450;
 const MIN_GRAZE_INTERVAL_MS = 160;
+const lastCreateRoomAt = new Map<string, number>();
 
 const rawCors = process.env.CORS_ORIGIN?.trim();
 const allowedOrigins = rawCors
@@ -21,7 +26,7 @@ const allowedOrigins = rawCors
 const corsOriginOption = allowedOrigins.includes('*') ? true : allowedOrigins;
 
 const aiConfig = getAiConfig();
-const session = new GameSession(aiConfig.mode, aiConfig.model);
+const rooms = new RoomManager(aiConfig.mode, aiConfig.model);
 
 const app = express();
 app.use(cors({ origin: corsOriginOption }));
@@ -32,12 +37,30 @@ app.get('/health', (_req, res) => {
     status: 'ok',
     aiMode: aiConfig.mode,
     aiModel: aiConfig.model,
-    playersOnline: session.getOnlineCount(),
-    phase: session.getPhase(),
-    emotion: session.getState().emotion,
-    winnerId: session.getWinnerId(),
+    roomsCount: rooms.getRoomCount(),
+    playersOnline: rooms.getTotalPlayersOnline(),
   });
 });
+
+// Serve built frontend bundle on the same origin for 1-service Render deploys
+const frontendDistDir = path.resolve(__dirname, '../../frontend/dist');
+const frontendIndexHtml = path.join(frontendDistDir, 'index.html');
+if (fs.existsSync(frontendIndexHtml)) {
+  app.use(express.static(frontendDistDir));
+  app.get('*', (req, res, next) => {
+    if (
+      req.path === '/socket.io' ||
+      req.path.startsWith('/socket.io/') ||
+      req.path === '/health' ||
+      req.path.startsWith('/assets/') ||
+      Boolean(path.extname(req.path))
+    ) {
+      next();
+      return;
+    }
+    res.sendFile(frontendIndexHtml);
+  });
+}
 
 const server = http.createServer(app);
 const io = new Server(server, {
@@ -49,40 +72,42 @@ const io = new Server(server, {
   },
 });
 
-let processingQueue: Promise<void> = Promise.resolve();
-let waveTimer: NodeJS.Timeout | null = null;
-let cancelActiveDelay: (() => void) | null = null;
-let activeTurnAbort: AbortController | null = null;
-const lastMessageAt = new Map<string, number>();
-const lastHitAt = new Map<PlayerId, number>();
-const lastGrazeAt = new Map<PlayerId, number>();
-const heartPositions: Partial<Record<PlayerId, HeartPos>> = {};
-
-function broadcastState(): void {
-  io.emit('state:sync', session.getState());
+function broadcastState(room: RoomContext): void {
+  if (rooms.get(room.code) !== room) return;
+  io.to(room.code).emit('state:sync', room.session.getState());
 }
 
-function clearWaveTimer(): void {
-  if (waveTimer) {
-    clearTimeout(waveTimer);
-    waveTimer = null;
+function emitRoomError(room: RoomContext, message: string): void {
+  if (rooms.get(room.code) !== room) return;
+  io.to(room.code).emit('error:notice', { message });
+}
+
+function broadcastHearts(room: RoomContext): void {
+  if (rooms.get(room.code) !== room) return;
+  io.to(room.code).volatile.emit('hearts:sync', room.heartPositions);
+}
+
+function clearWaveTimer(room: RoomContext): void {
+  if (room.waveTimer) {
+    clearTimeout(room.waveTimer);
+    room.waveTimer = null;
   }
 }
 
-function clearReadingTimer(): void {
-  if (cancelActiveDelay) {
-    const cancel = cancelActiveDelay;
-    cancelActiveDelay = null;
+function clearReadingTimer(room: RoomContext): void {
+  if (room.cancelActiveDelay) {
+    const cancel = room.cancelActiveDelay;
+    room.cancelActiveDelay = null;
     cancel();
   }
 }
 
-function clearActiveDelay(): void {
-  if (activeTurnAbort) {
-    activeTurnAbort.abort();
-    activeTurnAbort = null;
+function clearActiveDelay(room: RoomContext): void {
+  if (room.activeTurnAbort) {
+    room.activeTurnAbort.abort();
+    room.activeTurnAbort = null;
   }
-  clearReadingTimer();
+  clearReadingTimer(room);
 }
 
 function abortableDelay(ms: number, signal?: AbortSignal): Promise<boolean> {
@@ -100,84 +125,88 @@ function abortableDelay(ms: number, signal?: AbortSignal): Promise<boolean> {
   });
 }
 
-function sleepForReading(ms: number, epoch: number): Promise<boolean> {
-  if (session.getEpoch() !== epoch || session.getWinnerId() !== null) {
+function sleepForReading(room: RoomContext, ms: number, epoch: number): Promise<boolean> {
+  if (room.session.getEpoch() !== epoch || room.session.getWinnerId() !== null) {
     return Promise.resolve(false);
   }
-  clearReadingTimer();
+  clearReadingTimer(room);
   return new Promise((resolve) => {
     const timer = setTimeout(() => {
-      if (cancelActiveDelay === cancel) cancelActiveDelay = null;
-      resolve(session.getEpoch() === epoch && session.getWinnerId() === null);
+      if (room.cancelActiveDelay === cancel) room.cancelActiveDelay = null;
+      resolve(room.session.getEpoch() === epoch && room.session.getWinnerId() === null);
     }, ms);
     const cancel = () => {
       clearTimeout(timer);
       resolve(false);
     };
-    cancelActiveDelay = cancel;
+    room.cancelActiveDelay = cancel;
   });
 }
 
-function triggerWave(attackerPlayerId: PlayerId, emotion: Emotion): void {
-  clearWaveTimer();
-  const epoch = session.getEpoch();
-  const wave = session.startWave(attackerPlayerId, emotion);
-  lastHitAt.clear();
-  lastGrazeAt.clear();
-  broadcastState();
+function triggerWave(room: RoomContext, attackerPlayerId: PlayerId, emotion: Emotion): void {
+  clearWaveTimer(room);
+  const epoch = room.session.getEpoch();
+  const wave = room.session.startWave(attackerPlayerId, emotion);
+  room.lastHitAt.clear();
+  room.lastGrazeAt.clear();
+  delete room.heartPositions['1'];
+  delete room.heartPositions['2'];
+  delete room.heartPositions['3'];
+  broadcastHearts(room);
+  broadcastState(room);
 
-  waveTimer = setTimeout(() => {
-    waveTimer = null;
-    if (session.getEpoch() !== epoch) return;
-    if (session.endWave(wave.id)) {
-      broadcastState();
+  room.waveTimer = setTimeout(() => {
+    room.waveTimer = null;
+    if (room.session.getEpoch() !== epoch) return;
+    if (room.session.endWave(wave.id)) {
+      broadcastState(room);
     }
   }, wave.durationMs + 200);
 }
 
 function enqueueTurn(
-  playerId: PlayerId,
+  room: RoomContext,
   runner: (epoch: number) => Promise<void>,
 ): void {
-  const scheduledEpoch = session.getEpoch();
-  processingQueue = processingQueue
+  const scheduledEpoch = room.session.getEpoch();
+  room.processingQueue = room.processingQueue
     .then(async () => {
-      if (session.getEpoch() !== scheduledEpoch || session.getWinnerId() !== null) return;
-      if (session.getPhase() !== 'action') return;
+      if (room.session.getEpoch() !== scheduledEpoch || room.session.getWinnerId() !== null) return;
+      if (room.session.getPhase() !== 'action') return;
       await runner(scheduledEpoch);
     })
     .catch((err) => {
-      console.error('[Server] Turn processing error:', err);
-      if (session.getEpoch() === scheduledEpoch) {
-        clearActiveDelay();
-        session.setThinking(null);
-        broadcastState();
+      console.error(`[Room ${room.code}] Turn processing error:`, err);
+      if (room.session.getEpoch() === scheduledEpoch) {
+        clearActiveDelay(room);
+        room.session.setThinking(null);
+        broadcastState(room);
       }
-      io.emit('error:notice', { message: 'Внутренняя ошибка при обработке хода.' });
+      emitRoomError(room, 'Внутренняя ошибка при обработке хода.');
     });
 }
 
-function handlePickup(playerId: PlayerId, text: string, critRequested: boolean): void {
-  enqueueTurn(playerId, async (epoch) => {
-    const historyBeforeMessage = session.getRecentHistory();
-    const playersSnapshot = session.getState().players;
-    const poemBonus = session.consumePoemBuff(playerId) ? 6 : 0;
+function handlePickup(room: RoomContext, playerId: PlayerId, text: string, critRequested: boolean): void {
+  enqueueTurn(room, async (epoch) => {
+    const historyBeforeMessage = room.session.getRecentHistory();
+    const playersSnapshot = room.session.getState().players;
+    const poemBonus = room.session.consumePoemBuff(playerId) ? 6 : 0;
     const critBonus = critRequested ? 4 : 0;
 
-    session.addPlayerMessage(playerId, text);
-    const playerLine = session.setLastPlayerLine(playerId, text);
-    session.setThinking(playerId);
-    session.setBanner(
+    room.session.addPlayerMessage(playerId, text);
+    const playerLine = room.session.setLastPlayerLine(playerId, text);
+    room.session.setThinking(playerId);
+    room.session.setBanner(
       critRequested
         ? `КРИТ ПОДАЧИ! ${poemBonus ? '+4 крит и +6 стихи' : '+4 к симпатии'}`
         : poemBonus
           ? 'БОНУС «СТИХИ»! (+6)'
           : null,
     );
-    broadcastState();
+    broadcastState(room);
 
     const controller = new AbortController();
-    activeTurnAbort = controller;
+    room.activeTurnAbort = controller;
 
     const aiPromise = (async () => {
       if (aiConfig.mode === 'demo') {
@@ -204,19 +233,19 @@ function handlePickup(playerId: PlayerId, text: string, critRequested: boolean):
     })();
 
     const [keepGoing, aiResult] = await Promise.all([
-      sleepForReading(playerLine.durationMs, epoch),
+      sleepForReading(room, playerLine.durationMs, epoch),
       aiPromise,
     ]);
-    if (activeTurnAbort === controller) activeTurnAbort = null;
+    if (room.activeTurnAbort === controller) room.activeTurnAbort = null;
 
-    if (!keepGoing || controller.signal.aborted || session.getEpoch() !== epoch || session.getWinnerId() !== null) {
+    if (!keepGoing || controller.signal.aborted || room.session.getEpoch() !== epoch || room.session.getWinnerId() !== null) {
       return;
     }
 
     if (aiResult.isErrorFallback && aiResult.errorMessage) {
-      session.setThinking(null);
-      session.setBanner(null);
-      session.applyAiOutcome(
+      room.session.setThinking(null);
+      room.session.setBanner(null);
+      room.session.applyAiOutcome(
         playerId,
         aiResult.publicReply,
         aiResult.exclusiveThought,
@@ -224,13 +253,13 @@ function handlePickup(playerId: PlayerId, text: string, critRequested: boolean):
         aiResult.emotion,
         { skipClampBase: true, isErrorFallback: true },
       );
-      broadcastState();
-      io.emit('error:notice', { message: aiResult.errorMessage });
+      broadcastState(room);
+      emitRoomError(room, aiResult.errorMessage);
       return;
     }
 
-    session.setReadingReply();
-    const outcome = session.applyAiOutcome(
+    room.session.setReadingReply();
+    const outcome = room.session.applyAiOutcome(
       playerId,
       aiResult.publicReply,
       aiResult.exclusiveThought,
@@ -238,15 +267,15 @@ function handlePickup(playerId: PlayerId, text: string, critRequested: boolean):
       aiResult.emotion,
       { bonusDelta: poemBonus + critBonus, crit: critRequested || poemBonus > 0 },
     );
-    broadcastState();
+    broadcastState(room);
 
     if (outcome.won) return;
 
-    const replyMs = session.getState().lastBubble?.durationMs ?? 2600;
-    const stillActive = await sleepForReading(replyMs, epoch);
-    if (!stillActive || session.getEpoch() !== epoch || session.getWinnerId() !== null) return;
+    const replyMs = room.session.getState().lastBubble?.durationMs ?? 2600;
+    const stillActive = await sleepForReading(room, replyMs, epoch);
+    if (!stillActive || room.session.getEpoch() !== epoch || room.session.getWinnerId() !== null) return;
 
-    triggerWave(playerId, aiResult.emotion);
+    triggerWave(room, playerId, aiResult.emotion);
   });
 }
 
@@ -258,9 +287,9 @@ function isItemId(v: unknown): v is ItemId {
   return v === 'champagne' || v === 'poem' || v === 'poker_face';
 }
 
-function handleAct(playerId: PlayerId, actId: ActId, socketId: string): void {
-  enqueueTurn(playerId, async (epoch) => {
-    const player = session.getPlayer(playerId);
+function handleAct(room: RoomContext, playerId: PlayerId, actId: ActId, socketId: string): void {
+  enqueueTurn(room, async (epoch) => {
+    const player = room.session.getPlayer(playerId);
     let playerActionText = '';
     let reply = '';
     let thought = '';
@@ -275,33 +304,33 @@ function handleAct(playerId: PlayerId, actId: ActId, socketId: string): void {
       reply = `М-мм, ${player.name}, так и знала, что ты умеешь говорить красиво… Не зазнавайся только!`;
       thought = `Банально, но работает — ${player.name} попадает в сердечко.`;
       banner = `${player.name} использовал КОМПЛИМЕНТ (+${delta})`;
-      session.addPlayerMessage(playerId, `[ПРИЁМ: Комплимент] ${playerActionText}`);
+      room.session.addPlayerMessage(playerId, `[ПРИЁМ: Комплимент] ${playerActionText}`);
     } else if (actId === 'self_irony') {
       delta = 5 + Math.floor(Math.random() * 4);
       emotion = 'neutral';
-      session.setCalmBuff(playerId, true);
+      room.session.setCalmBuff(playerId, true);
       playerActionText = 'Изящно пошутил над собой и разрядил обстановку.';
       reply = `Хаха, ${player.name}, мужчина с самоиронией — редкость! Ладно, ударю чуть нежнее.`;
       thought = `Улыбнуло. Пожалуй, ослаблю следующую атаку.`;
       banner = `САМОИРОНИЯ! Атака ослаблена (+${delta})`;
-      session.addPlayerMessage(playerId, `[ПРИЁМ: Самоирония] ${playerActionText}`);
+      room.session.addPlayerMessage(playerId, `[ПРИЁМ: Самоирония] ${playerActionText}`);
     } else if (actId === 'tease_rival') {
-      if (!session.spendTp(playerId, 25)) {
+      if (!room.session.spendTp(playerId, 25)) {
         io.to(socketId).emit('error:notice', { message: 'Нужно 25 TP для приёма «Подколоть соперника»! Грейзи пули!' });
         return;
       }
-      const rivals = PLAYER_IDS.filter((id) => id !== playerId).map((id) => session.getPlayer(id));
+      const rivals = PLAYER_IDS.filter((id) => id !== playerId).map((id) => room.session.getPlayer(id));
       const target = rivals.reduce((best, r) => (r.sympathy > best.sympathy ? r : best));
-      session.adjustSympathy(target.id, -5);
+      room.session.adjustSympathy(target.id, -5);
       delta = 5;
       emotion = 'smug';
       playerActionText = `Изящно уколол ${target.name} на глазах у всех.`;
       reply = `Ой, как коварно, ${player.name}! ${target.name} чуть побледнел — мне нравится эта драма!`;
       thought = `Интриги, скандалы… ${target.name} теряет позиции (−5), а я с интересом смотрю.`;
       banner = `${player.name} подколол ${target.name}! (−5 сопернику, +5 себе)`;
-      session.addPlayerMessage(playerId, `[ПРИЁМ: Подколоть] ${playerActionText}`);
+      room.session.addPlayerMessage(playerId, `[ПРИЁМ: Подколоть] ${playerActionText}`);
     } else if (actId === 'deep_gaze') {
-      if (!session.spendTp(playerId, 50)) {
+      if (!room.session.spendTp(playerId, 50)) {
         io.to(socketId).emit('error:notice', { message: 'Нужно 50 TP для приёма «Взгляд в глаза»! Грейзи пули!' });
         return;
       }
@@ -311,73 +340,73 @@ function handleAct(playerId: PlayerId, actId: ActId, socketId: string): void {
       reply = `П-постой, ${player.name}… не смотри так прямо! У меня же процессор перегреется!`;
       thought = `Чёрт… этот взгляд бьёт прямо в ядро. Держись, НЕЙРО.МИЛФА!`;
       banner = `КРИТИЧЕСКИЙ ВЗГЛЯД! ${player.name} (+14)`;
-      session.addPlayerMessage(playerId, `[ПРИЁМ: Взгляд в глаза] ${playerActionText}`);
+      room.session.addPlayerMessage(playerId, `[ПРИЁМ: Взгляд в глаза] ${playerActionText}`);
     }
 
-    const playerLine = session.setLastPlayerLine(playerId, playerActionText);
-    session.setThinking(playerId);
-    session.setBanner(banner);
-    broadcastState();
+    const playerLine = room.session.setLastPlayerLine(playerId, playerActionText);
+    room.session.setThinking(playerId);
+    room.session.setBanner(banner);
+    broadcastState(room);
 
-    const showReply = await sleepForReading(playerLine.durationMs, epoch);
-    if (!showReply || session.getEpoch() !== epoch || session.getWinnerId() !== null) return;
+    const showReply = await sleepForReading(room, playerLine.durationMs, epoch);
+    if (!showReply || room.session.getEpoch() !== epoch || room.session.getWinnerId() !== null) return;
 
-    session.setReadingReply();
-    const outcome = session.applyAiOutcome(playerId, reply, thought, delta, emotion, { skipClampBase: true, crit: actId === 'deep_gaze' });
-    broadcastState();
+    room.session.setReadingReply();
+    const outcome = room.session.applyAiOutcome(playerId, reply, thought, delta, emotion, { skipClampBase: true, crit: actId === 'deep_gaze' });
+    broadcastState(room);
     if (outcome.won) return;
 
-    const replyMs = session.getState().lastBubble?.durationMs ?? 2600;
-    const stillActive = await sleepForReading(replyMs, epoch);
-    if (!stillActive || session.getEpoch() !== epoch || session.getWinnerId() !== null) return;
+    const replyMs = room.session.getState().lastBubble?.durationMs ?? 2600;
+    const stillActive = await sleepForReading(room, replyMs, epoch);
+    if (!stillActive || room.session.getEpoch() !== epoch || room.session.getWinnerId() !== null) return;
 
-    triggerWave(playerId, emotion);
+    triggerWave(room, playerId, emotion);
   });
 }
 
-function handleItem(playerId: PlayerId, itemId: ItemId, socketId: string): void {
-  if (session.getWinnerId() !== null || session.getPhase() !== 'action') return;
-  const player = session.getPlayer(playerId);
-  if (!session.useItem(playerId, itemId)) {
+function handleItem(room: RoomContext, playerId: PlayerId, itemId: ItemId, socketId: string): void {
+  if (room.session.getWinnerId() !== null || room.session.getPhase() !== 'action') return;
+  const player = room.session.getPlayer(playerId);
+  if (!room.session.useItem(playerId, itemId)) {
     io.to(socketId).emit('error:notice', { message: 'Этот предмет уже израсходован!' });
     return;
   }
 
   if (itemId === 'champagne') {
-    session.addSystemMessage(`${player.name} поднял бокал игристого (+40 HP, +4 симпатии)!`);
-    session.adjustSympathy(playerId, 4);
-    session.setBanner(`${player.name}: +40 HP и +4 симпатии!`);
+    room.session.addSystemMessage(`${player.name} поднял бокал игристого (+40 HP, +4 симпатии)!`);
+    room.session.adjustSympathy(playerId, 4);
+    room.session.setBanner(`${player.name}: +40 HP и +4 симпатии!`);
   } else if (itemId === 'poem') {
-    session.addSystemMessage(`${player.name} достал стихи из кармана (следующий ПИКАП +6)!`);
-    session.setBanner(`${player.name} усилил следующий ПИКАП (+6)!`);
+    room.session.addSystemMessage(`${player.name} достал стихи из кармана (следующий ПИКАП +6)!`);
+    room.session.setBanner(`${player.name} усилил следующий ПИКАП (+6)!`);
   } else if (itemId === 'poker_face') {
-    session.addSystemMessage(`${player.name} включил «Невозмутимость» (щит 50% на следующую волну)!`);
-    session.setBanner(`${player.name} активировал щит!`);
+    room.session.addSystemMessage(`${player.name} включил «Невозмутимость» (щит 50% на следующую волну)!`);
+    room.session.setBanner(`${player.name} активировал щит!`);
   }
-  broadcastState();
+  broadcastState(room);
 }
 
-function handleKiss(playerId: PlayerId): void {
-  enqueueTurn(playerId, async (epoch) => {
-    const player = session.getPlayer(playerId);
+function handleKiss(room: RoomContext, playerId: PlayerId): void {
+  enqueueTurn(room, async (epoch) => {
+    const player = room.session.getPlayer(playerId);
     const isSuccess = player.sympathy >= 85 && player.hp >= 50;
     const actionText = isSuccess
       ? 'Рискнул шагнуть ближе и попросил поцелуй…'
       : 'Попытался выпросить поцелуй!';
 
-    session.addPlayerMessage(playerId, `[ПОЦЕЛУЙ] ${actionText}`);
-    const playerLine = session.setLastPlayerLine(playerId, actionText);
-    session.setThinking(playerId);
-    broadcastState();
+    room.session.addPlayerMessage(playerId, `[ПОЦЕЛУЙ] ${actionText}`);
+    const playerLine = room.session.setLastPlayerLine(playerId, actionText);
+    room.session.setThinking(playerId);
+    broadcastState(room);
 
-    const showReply = await sleepForReading(playerLine.durationMs, epoch);
-    if (!showReply || session.getEpoch() !== epoch || session.getWinnerId() !== null) return;
+    const showReply = await sleepForReading(room, playerLine.durationMs, epoch);
+    if (!showReply || room.session.getEpoch() !== epoch || room.session.getWinnerId() !== null) return;
 
     if (isSuccess) {
-      session.setReadingReply();
-      session.setBanner(`${player.name} ПОКОРИЛ НЕЙРО.МИЛФУ! 💋`);
+      room.session.setReadingReply();
+      room.session.setBanner(`${player.name} ПОКОРИЛ НЕЙРО.МИЛФУ! 💋`);
       const needed = 100 - player.sympathy;
-      session.applyAiOutcome(
+      room.session.applyAiOutcome(
         playerId,
         `Ты… ты невозможный, ${player.name}. Ладно, подходи ближе — ты его заслужил.`,
         `Сердце колотится на 200%. Всё, я сдаюсь — этот вечер твой!`,
@@ -385,7 +414,7 @@ function handleKiss(playerId: PlayerId): void {
         'blush',
         { skipClampBase: true, crit: true },
       );
-      broadcastState();
+      broadcastState(room);
       return;
     }
 
@@ -394,9 +423,9 @@ function handleKiss(playerId: PlayerId): void {
       player.sympathy >= 85
         ? `Смело, ${player.name}, но ты едва стоишь на ногах! Сначала восстанови дух (HP ≥ 50)!`
         : `Ой, ${player.name}, торопишься! Для поцелуя нужно хотя бы +85 симпатии! Получай залп!`;
-    session.setReadingReply();
-    session.setBanner(player.sympathy >= 85 ? 'НУЖНО HP ≥ 50!' : 'РАНО ДЛЯ ПОЦЕЛУЯ! (нужно +85)');
-    session.applyAiOutcome(
+    room.session.setReadingReply();
+    room.session.setBanner(player.sympathy >= 85 ? 'НУЖНО HP ≥ 50!' : 'РАНО ДЛЯ ПОЦЕЛУЯ! (нужно +85)');
+    room.session.applyAiOutcome(
       playerId,
       reason,
       `Какой самоуверенный… надо слегка остудить его пыл!`,
@@ -404,51 +433,177 @@ function handleKiss(playerId: PlayerId): void {
       'angry',
       { skipClampBase: true },
     );
-    broadcastState();
+    broadcastState(room);
 
-    const replyMs = session.getState().lastBubble?.durationMs ?? 2600;
-    const stillActive = await sleepForReading(replyMs, epoch);
-    if (!stillActive || session.getEpoch() !== epoch || session.getWinnerId() !== null) return;
+    const replyMs = room.session.getState().lastBubble?.durationMs ?? 2600;
+    const stillActive = await sleepForReading(room, replyMs, epoch);
+    if (!stillActive || room.session.getEpoch() !== epoch || room.session.getWinnerId() !== null) return;
 
-    triggerWave(playerId, 'angry');
+    triggerWave(room, playerId, 'angry');
   });
 }
 
-io.on('connection', (socket) => {
-  const queryPlayer = socket.handshake.query.player;
-  if (isPlayerId(queryPlayer)) {
-    session.registerConnection(socket.id, queryPlayer);
-    broadcastState();
-  } else {
-    socket.emit('state:sync', session.getState());
+function getSocketRoom(socket: Socket): { room: RoomContext; playerId: PlayerId } | null {
+  const roomCode = socket.data.roomCode as string | undefined;
+  const playerId = socket.data.playerId as PlayerId | undefined;
+  if (!roomCode || !playerId) return null;
+  const room = rooms.get(roomCode);
+  if (!room) return null;
+  return { room, playerId };
+}
+
+function leaveCurrentRoom(socket: Socket): void {
+  const prevCode = socket.data.roomCode as string | undefined;
+  if (!prevCode) return;
+  const room = rooms.get(prevCode);
+  socket.leave(prevCode);
+  delete socket.data.roomCode;
+  delete socket.data.playerId;
+
+  if (!room) return;
+  room.lastMessageAt.delete(socket.id);
+  const removed = room.session.removeConnection(socket.id);
+  rooms.markActivity(room);
+  if (removed) {
+    if (!room.session.isSlotOccupied(removed)) {
+      delete room.heartPositions[removed];
+      broadcastHearts(room);
+    }
+    broadcastState(room);
+  }
+}
+
+function joinRoom(socket: Socket, rawRoomCode: unknown, rawPreferredPlayer?: unknown): void {
+  const code = normalizeRoomCode(rawRoomCode);
+  if (!code) {
+    socket.emit('error:notice', { message: 'Неверный код комнаты (4–10 латинских букв/цифр).' });
+    socket.emit('room:rejected', { reason: 'invalid_room' });
+    return;
   }
 
-  socket.on('player:join', (payload: { playerId?: unknown }) => {
-    if (!isPlayerId(payload?.playerId)) {
-      socket.emit('error:notice', { message: 'Неверный игрок. Используйте ?player=1, 2 или 3.' });
+  const existingCode = socket.data.roomCode as string | undefined;
+  const existingPlayer = socket.data.playerId as PlayerId | undefined;
+  if (existingCode === code && existingPlayer) {
+    const existingRoom = rooms.get(code);
+    if (existingRoom) {
+      socket.emit('player:assigned', { roomCode: code, playerId: existingPlayer });
+      socket.emit('state:sync', existingRoom.session.getState());
       return;
     }
-    session.registerConnection(socket.id, payload.playerId);
-    broadcastState();
+  }
+
+  // Validate target capacity and slot availability BEFORE leaving current room or creating a room
+  if (!rooms.canCreateNewRoom(code)) {
+    socket.emit('error:notice', { message: 'Сервер сейчас переполнен. Попробуйте чуть позже.' });
+    socket.emit('room:rejected', { reason: 'server_full' });
+    return;
+  }
+
+  const candidateRoom = rooms.get(code);
+  let slot: PlayerId | null = null;
+  if (isPlayerId(rawPreferredPlayer)) {
+    if (candidateRoom && candidateRoom.session.isSlotOccupied(rawPreferredPlayer)) {
+      socket.emit('error:notice', {
+        message: `Слот Player${rawPreferredPlayer} уже занят в комнате ${code}.`,
+      });
+      socket.emit('room:rejected', { reason: 'slot_taken' });
+      return;
+    }
+    slot = rawPreferredPlayer;
+  } else {
+    slot = candidateRoom ? candidateRoom.session.findFirstFreeSlot() : '1';
+    if (!slot) {
+      socket.emit('error:notice', {
+        message: `Комната ${code} заполнена (3/3). Создайте новую комнату.`,
+      });
+      socket.emit('room:rejected', { reason: 'room_full' });
+      return;
+    }
+  }
+
+  // Throttle only new room creation so switches/joins into existing rooms always get an immediate reply
+  if (!candidateRoom) {
+    const now = Date.now();
+    const prevCreate = lastCreateRoomAt.get(socket.id) ?? 0;
+    if (now - prevCreate < MIN_CREATE_ROOM_INTERVAL_MS) {
+      socket.emit('error:notice', { message: 'Слишком частые попытки создать комнату. Подождите секунду.' });
+      if (!existingCode) {
+        socket.emit('room:rejected', { reason: 'rate_limited' });
+      }
+      return;
+    }
+    lastCreateRoomAt.set(socket.id, now);
+  }
+
+  if (existingCode) {
+    leaveCurrentRoom(socket);
+  }
+
+  const room = rooms.getOrCreate(code);
+  if (!room) {
+    socket.emit('error:notice', { message: 'Сервер сейчас переполнен. Попробуйте чуть позже.' });
+    socket.emit('room:rejected', { reason: 'server_full' });
+    return;
+  }
+
+  socket.join(code);
+  socket.data.roomCode = code;
+  socket.data.playerId = slot;
+  room.session.registerConnection(socket.id, slot);
+  rooms.markActivity(room);
+
+  // Auto-start when all 3 players have joined the room lobby
+  if (room.session.getPhase() === 'lobby' && room.session.getOccupiedSlotsCount() === 3) {
+    room.session.startMatch();
+  }
+
+  socket.emit('player:assigned', { roomCode: code, playerId: slot });
+  broadcastState(room);
+}
+
+io.on('connection', (socket) => {
+  const queryRoom = socket.handshake.query.room;
+  const queryPlayer = socket.handshake.query.player;
+  if (typeof queryRoom === 'string' && queryRoom.trim()) {
+    joinRoom(socket, queryRoom, queryPlayer);
+  }
+
+  socket.on('room:join', (payload: { roomCode?: unknown; playerId?: unknown }) => {
+    joinRoom(socket, payload?.roomCode, payload?.playerId);
+  });
+
+  socket.on('room:start', () => {
+    const ctx = getSocketRoom(socket);
+    if (!ctx) return;
+    if (ctx.room.session.getPhase() === 'lobby' && ctx.room.session.getOccupiedSlotsCount() >= 1) {
+      if (ctx.room.session.startMatch()) {
+        broadcastState(ctx.room);
+      }
+    }
   });
 
   socket.on('message:send', (payload: { text?: unknown; crit?: unknown }) => {
-    const playerId = session.getPlayerIdForSocket(socket.id);
-    if (!playerId) {
-      socket.emit('error:notice', { message: 'Сначала выберите игрока (?player=1/2/3).' });
+    const ctx = getSocketRoom(socket);
+    if (!ctx) {
+      socket.emit('error:notice', { message: 'Сначала войдите в комнату.' });
       return;
     }
-    if (session.getWinnerId() !== null) {
+    const { room, playerId } = ctx;
+    if (room.session.getPhase() === 'lobby') {
+      socket.emit('error:notice', { message: 'Игра ещё не началась — ждём остальных в лобби.' });
+      return;
+    }
+    if (room.session.getWinnerId() !== null) {
       socket.emit('error:notice', { message: 'Бой завершён! Нажмите «Сыграть ещё».' });
       return;
     }
-    if (session.getPhase() === 'dodge' || session.getPhase() === 'thinking') {
-      socket.emit('error:notice', { message: 'Сначала дождись конца текущей волны!' });
+    if (room.session.getPhase() === 'dodge' || room.session.getPhase() === 'thinking') {
+      socket.emit('error:notice', { message: 'Сначала дождись конца текущего хода!' });
       return;
     }
 
     const now = Date.now();
-    const prevTime = lastMessageAt.get(socket.id) ?? 0;
+    const prevTime = room.lastMessageAt.get(socket.id) ?? 0;
     if (now - prevTime < MIN_MESSAGE_INTERVAL_MS) return;
 
     const text = typeof payload?.text === 'string' ? payload.text.trim() : '';
@@ -458,85 +613,84 @@ io.on('connection', (socket) => {
       return;
     }
 
-    lastMessageAt.set(socket.id, now);
-    handlePickup(playerId, text, payload?.crit === true);
+    room.lastMessageAt.set(socket.id, now);
+    handlePickup(room, playerId, text, payload?.crit === true);
   });
 
   socket.on('battle:act', (payload: { actId?: unknown }) => {
-    const playerId = session.getPlayerIdForSocket(socket.id);
-    if (!playerId || !isActId(payload?.actId)) return;
-    if (session.getWinnerId() !== null || session.getPhase() !== 'action') return;
-    handleAct(playerId, payload.actId, socket.id);
+    const ctx = getSocketRoom(socket);
+    if (!ctx || !isActId(payload?.actId)) return;
+    if (ctx.room.session.getWinnerId() !== null || ctx.room.session.getPhase() !== 'action') return;
+    handleAct(ctx.room, ctx.playerId, payload.actId, socket.id);
   });
 
   socket.on('battle:item', (payload: { itemId?: unknown }) => {
-    const playerId = session.getPlayerIdForSocket(socket.id);
-    if (!playerId || !isItemId(payload?.itemId)) return;
-    handleItem(playerId, payload.itemId, socket.id);
+    const ctx = getSocketRoom(socket);
+    if (!ctx || !isItemId(payload?.itemId)) return;
+    handleItem(ctx.room, ctx.playerId, payload.itemId, socket.id);
   });
 
   socket.on('battle:kiss', () => {
-    const playerId = session.getPlayerIdForSocket(socket.id);
-    if (!playerId || session.getWinnerId() !== null || session.getPhase() !== 'action') return;
-    handleKiss(playerId);
+    const ctx = getSocketRoom(socket);
+    if (!ctx || ctx.room.session.getWinnerId() !== null || ctx.room.session.getPhase() !== 'action') return;
+    handleKiss(ctx.room, ctx.playerId);
   });
 
   socket.on('wave:move', (payload: { x?: unknown; y?: unknown }) => {
-    const playerId = session.getPlayerIdForSocket(socket.id);
-    if (!playerId || session.getPhase() !== 'dodge') return;
+    const ctx = getSocketRoom(socket);
+    if (!ctx || ctx.room.session.getPhase() !== 'dodge') return;
     const x = typeof payload?.x === 'number' ? clamp(payload.x, 0, 1) : 0.5;
     const y = typeof payload?.y === 'number' ? clamp(payload.y, 0, 1) : 0.5;
-    heartPositions[playerId] = { x, y, hp: session.getPlayer(playerId).hp };
-    io.volatile.emit('hearts:sync', heartPositions);
+    ctx.room.heartPositions[ctx.playerId] = { x, y, hp: ctx.room.session.getPlayer(ctx.playerId).hp };
+    io.to(ctx.room.code).volatile.emit('hearts:sync', ctx.room.heartPositions);
   });
 
   socket.on('wave:graze', () => {
-    const playerId = session.getPlayerIdForSocket(socket.id);
-    if (!playerId || session.getPhase() !== 'dodge') return;
+    const ctx = getSocketRoom(socket);
+    if (!ctx || ctx.room.session.getPhase() !== 'dodge') return;
     const now = Date.now();
-    if (now - (lastGrazeAt.get(playerId) ?? 0) < MIN_GRAZE_INTERVAL_MS) return;
-    lastGrazeAt.set(playerId, now);
-    if (session.registerGraze(playerId)) {
-      broadcastState();
+    if (now - (ctx.room.lastGrazeAt.get(ctx.playerId) ?? 0) < MIN_GRAZE_INTERVAL_MS) return;
+    ctx.room.lastGrazeAt.set(ctx.playerId, now);
+    if (ctx.room.session.registerGraze(ctx.playerId)) {
+      broadcastState(ctx.room);
     }
   });
 
   socket.on('wave:hit', (payload: { damage?: unknown }) => {
-    const playerId = session.getPlayerIdForSocket(socket.id);
-    if (!playerId || session.getPhase() !== 'dodge') return;
+    const ctx = getSocketRoom(socket);
+    if (!ctx || ctx.room.session.getPhase() !== 'dodge') return;
     const now = Date.now();
-    if (now - (lastHitAt.get(playerId) ?? 0) < MIN_HIT_INTERVAL_MS) return;
-    lastHitAt.set(playerId, now);
+    if (now - (ctx.room.lastHitAt.get(ctx.playerId) ?? 0) < MIN_HIT_INTERVAL_MS) return;
+    ctx.room.lastHitAt.set(ctx.playerId, now);
     const dmg = typeof payload?.damage === 'number' ? payload.damage : 14;
-    if (session.registerHit(playerId, dmg)) {
-      broadcastState();
+    if (ctx.room.session.registerHit(ctx.playerId, dmg)) {
+      broadcastState(ctx.room);
     }
   });
 
   socket.on('game:reset', () => {
-    clearActiveDelay();
-    clearWaveTimer();
-    lastHitAt.clear();
-    lastGrazeAt.clear();
-    delete heartPositions['1'];
-    delete heartPositions['2'];
-    delete heartPositions['3'];
-    session.reset();
-    broadcastState();
+    const ctx = getSocketRoom(socket);
+    if (!ctx) return;
+    clearActiveDelay(ctx.room);
+    clearWaveTimer(ctx.room);
+    ctx.room.lastHitAt.clear();
+    ctx.room.lastGrazeAt.clear();
+    delete ctx.room.heartPositions['1'];
+    delete ctx.room.heartPositions['2'];
+    delete ctx.room.heartPositions['3'];
+    broadcastHearts(ctx.room);
+    ctx.room.session.reset();
+    broadcastState(ctx.room);
   });
 
   socket.on('disconnect', () => {
-    lastMessageAt.delete(socket.id);
-    const removed = session.removeConnection(socket.id);
-    if (removed) {
-      delete heartPositions[removed];
-      broadcastState();
-    }
+    lastCreateRoomAt.delete(socket.id);
+    leaveCurrentRoom(socket);
   });
 });
 
 server.listen(PORT, () => {
   console.log(
-    `[neuro-milfa-backend] listening on http://localhost:${PORT} (mode: ${aiConfig.mode}, model: ${aiConfig.model})`,
+    `[neuro-milfa-backend] listening on http://localhost:${PORT} (mode: ${aiConfig.mode}, model: ${aiConfig.model}, static: ${fs.existsSync(frontendIndexHtml) ? 'enabled' : 'disabled'})`,
   );
 });

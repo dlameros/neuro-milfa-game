@@ -4,7 +4,7 @@ export type AiMode = 'groq' | 'demo';
 
 export type Emotion = 'neutral' | 'blush' | 'smug' | 'angry';
 
-export type BattlePhase = 'action' | 'thinking' | 'dodge' | 'gameover';
+export type BattlePhase = 'lobby' | 'action' | 'thinking' | 'dodge' | 'gameover';
 
 export type WavePattern =
   | 'love_letters'
@@ -111,6 +111,7 @@ export type ChatMessage =
     };
 
 export interface GameState {
+  roomCode: string;
   players: Record<PlayerId, PlayerState>;
   messages: ChatMessage[];
   winnerId: PlayerId | null;

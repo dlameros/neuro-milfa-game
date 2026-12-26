@@ -127,7 +127,7 @@ export class GameSession {
   private thinkingForPlayerId: PlayerId | null = null;
   private roundCount = 0;
   private epoch = 0;
-  private phase: BattlePhase = 'action';
+  private phase: BattlePhase = 'lobby';
   private emotion: Emotion = 'neutral';
   private activeWave: ActiveWave | null = null;
   private lastWavePattern: WavePattern | null = null;
@@ -140,6 +140,7 @@ export class GameSession {
   constructor(
     private readonly aiMode: AiMode,
     private readonly aiModel: string,
+    private readonly roomCode = 'MAIN',
   ) {
     this.players = createInitialPlayers(this.connectedCounts);
     this.messages = [createWelcomeMessage()];
@@ -147,6 +148,7 @@ export class GameSession {
 
   getState(): GameState {
     return {
+      roomCode: this.roomCode,
       players: {
         '1': { ...this.players['1'], items: { ...this.players['1'].items } },
         '2': { ...this.players['2'], items: { ...this.players['2'].items } },
@@ -186,6 +188,30 @@ export class GameSession {
 
   getOnlineCount(): number {
     return this.socketMap.size;
+  }
+
+  getOccupiedSlotsCount(): number {
+    return PLAYER_IDS.filter((id) => this.connectedCounts[id] > 0).length;
+  }
+
+  isSlotOccupied(playerId: PlayerId): boolean {
+    return this.connectedCounts[playerId] > 0;
+  }
+
+  findFirstFreeSlot(): PlayerId | null {
+    for (const id of PLAYER_IDS) {
+      if (this.connectedCounts[id] === 0) return id;
+    }
+    return null;
+  }
+
+  startMatch(): boolean {
+    if (this.phase !== 'lobby') return false;
+    this.phase = 'action';
+    this.emotion = 'neutral';
+    this.bannerText = 'Все в сборе! Выбери действие.';
+    this.addSystemMessage('Бой начался! Покажите, кто завоюет поцелуй.');
+    return true;
   }
 
   getPlayerIdForSocket(socketId: string): PlayerId | undefined {
@@ -531,7 +557,7 @@ export class GameSession {
     this.isThinking = false;
     this.thinkingForPlayerId = null;
     this.roundCount = 0;
-    this.phase = 'action';
+    this.phase = this.phase === 'lobby' ? 'lobby' : 'action';
     this.emotion = 'neutral';
     this.activeWave = null;
     this.lastWavePattern = null;

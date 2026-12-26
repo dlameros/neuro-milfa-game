@@ -209,6 +209,7 @@ class SoundEngine {
       this.unlocked &&
       !this.muted &&
       this.phase !== 'gameover' &&
+      this.phase !== 'lobby' &&
       (typeof document === 'undefined' || !document.hidden);
 
     if (!shouldPlay) {
@@ -236,6 +237,7 @@ class SoundEngine {
       this.muted ||
       !this.unlocked ||
       this.phase === 'gameover' ||
+      this.phase === 'lobby' ||
       (typeof document !== 'undefined' && document.hidden)
     ) {
       this.stopMusicLoop();

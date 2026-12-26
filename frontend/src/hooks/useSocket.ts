@@ -4,31 +4,60 @@ import { ActId, GameState, HeartPos, ItemId, PlayerId } from '../types';
 
 const BACKEND_URL = import.meta.env.VITE_BACKEND_URL?.trim() || undefined;
 
-export function useSocket(playerId: PlayerId | null) {
+export type RoomRejectReason = 'invalid_room' | 'room_full' | 'slot_taken' | 'server_full' | 'rate_limited' | null;
+
+export function useSocket(roomCode: string | null, preferredPlayerId: PlayerId | null) {
   const socketRef = useRef<Socket | null>(null);
   const [state, setState] = useState<GameState | null>(null);
+  const [assignedPlayerId, setAssignedPlayerId] = useState<PlayerId | null>(null);
   const [hearts, setHearts] = useState<Partial<Record<PlayerId, HeartPos>>>({});
   const [connected, setConnected] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [rejectedReason, setRejectedReason] = useState<RoomRejectReason>(null);
 
   useEffect(() => {
+    setState(null);
+    setAssignedPlayerId(null);
+    setHearts({});
+    setConnected(false);
+    setRejectedReason(null);
+    setNotice(null);
+
+    if (!roomCode) {
+      return;
+    }
+
+    // Join strictly via single 'room:join' emit on connect to avoid double join notices on reject
     const socket = io(BACKEND_URL, {
-      query: playerId ? { player: playerId } : undefined,
       transports: ['websocket', 'polling'],
-      reconnectionAttempts: 20,
+      reconnectionAttempts: Infinity,
       reconnectionDelay: 1000,
+      reconnectionDelayMax: 4000,
     });
     socketRef.current = socket;
 
     socket.on('connect', () => {
       setConnected(true);
-      if (playerId) {
-        socket.emit('player:join', { playerId });
-      }
+      socket.emit('room:join', {
+        roomCode,
+        ...(preferredPlayerId ? { playerId: preferredPlayerId } : {}),
+      });
     });
 
     socket.on('disconnect', () => {
       setConnected(false);
+    });
+
+    socket.on('player:assigned', (payload: { roomCode?: string; playerId?: PlayerId }) => {
+      if (payload?.playerId) {
+        setAssignedPlayerId(payload.playerId);
+        setRejectedReason(null);
+      }
+    });
+
+    socket.on('room:rejected', (payload: { reason?: RoomRejectReason }) => {
+      setRejectedReason(payload?.reason ?? 'room_full');
+      socket.disconnect();
     });
 
     socket.on('state:sync', (nextState: GameState) => {
@@ -49,13 +78,17 @@ export function useSocket(playerId: PlayerId | null) {
       socket.disconnect();
       socketRef.current = null;
     };
-  }, [playerId]);
+  }, [roomCode, preferredPlayerId]);
 
   useEffect(() => {
     if (!notice) return;
     const timer = window.setTimeout(() => setNotice(null), 4500);
     return () => window.clearTimeout(timer);
   }, [notice]);
+
+  const startMatch = useCallback(() => {
+    socketRef.current?.emit('room:start');
+  }, []);
 
   const sendMessage = useCallback((text: string, crit = false) => {
     const trimmed = text.trim();
@@ -95,10 +128,13 @@ export function useSocket(playerId: PlayerId | null) {
 
   return {
     state,
+    assignedPlayerId,
+    rejectedReason,
     hearts,
     connected,
     notice,
     dismissNotice,
+    startMatch,
     sendMessage,
     sendAct,
     sendItem,

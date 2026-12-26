@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { ActionMenu } from './components/ActionMenu';
 import { FloatingTextOverlay } from './components/FloatingTextOverlay';
 import { NeuroAvatar } from './components/NeuroAvatar';
@@ -10,6 +10,7 @@ import { useSocket } from './hooks/useSocket';
 import { Emotion, PLAYER_ACCENTS, PlayerId, PlayerState } from './types';
 
 const PLAYER_OPTIONS: PlayerId[] = ['1', '2', '3'];
+const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
 const EMOTION_LABELS: Record<Emotion, string> = {
   blush: 'смущена',
@@ -18,10 +19,29 @@ const EMOTION_LABELS: Record<Emotion, string> = {
   neutral: 'спокойна',
 };
 
-function readPlayerIdFromUrl(): PlayerId | null {
-  const param = new URLSearchParams(window.location.search).get('player');
-  if (param === '1' || param === '2' || param === '3') return param;
-  return null;
+function generateRoomCode(): string {
+  let code = '';
+  for (let i = 0; i < 5; i += 1) {
+    code += CODE_ALPHABET[Math.floor(Math.random() * CODE_ALPHABET.length)];
+  }
+  return code;
+}
+
+function readParamsFromUrl(): { roomCode: string | null; preferredPlayer: PlayerId | null } {
+  const params = new URLSearchParams(window.location.search);
+  const rawPlayer = params.get('player');
+  const preferredPlayer: PlayerId | null =
+    rawPlayer === '1' || rawPlayer === '2' || rawPlayer === '3' ? rawPlayer : null;
+
+  const rawRoom = params.get('room')?.trim().toUpperCase() ?? '';
+  if (/^[A-Z0-9]{4,10}$/.test(rawRoom)) {
+    return { roomCode: rawRoom, preferredPlayer };
+  }
+  // Backwards compatibility for legacy ?player=1|2|3 links
+  if (preferredPlayer) {
+    return { roomCode: 'MAIN', preferredPlayer };
+  }
+  return { roomCode: null, preferredPlayer: null };
 }
 
 function createEmptyPlayer(id: PlayerId): PlayerState {
@@ -51,13 +71,26 @@ function formatDelta(delta: number): string {
 }
 
 export default function App() {
-  const playerId = useMemo(() => readPlayerIdFromUrl(), []);
+  const { roomCode: initialRoom, preferredPlayer: initialPreferred } = useMemo(
+    () => readParamsFromUrl(),
+    [],
+  );
+  const [roomCode, setRoomCode] = useState<string | null>(initialRoom);
+  const [preferredPlayer, setPreferredPlayer] = useState<PlayerId | null>(initialPreferred);
+  const [joinInput, setJoinInput] = useState('');
+  const [joinError, setJoinError] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
+  const copyTimerRef = useRef<number | null>(null);
+
   const {
     state,
+    assignedPlayerId,
+    rejectedReason,
     hearts,
     connected,
     notice,
     dismissNotice,
+    startMatch,
     sendMessage,
     sendAct,
     sendItem,
@@ -66,8 +99,9 @@ export default function App() {
     sendGraze,
     sendHit,
     resetGame,
-  } = useSocket(playerId);
+  } = useSocket(roomCode, preferredPlayer);
 
+  const playerId = assignedPlayerId;
   const heartsRef = useRef(hearts);
   heartsRef.current = hearts;
 
@@ -109,7 +143,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    sound.setMusicState(state?.phase ?? 'action', state?.emotion ?? 'neutral');
+    sound.setMusicState(state?.phase ?? 'lobby', state?.emotion ?? 'neutral');
   }, [state?.phase, state?.emotion]);
 
   useEffect(() => {
@@ -155,6 +189,9 @@ export default function App() {
     }
     lastBubbleIdRef.current = nextBubbleId;
 
+    if (prevPhaseRef.current === 'lobby' && nextPhase === 'action') {
+      sound.playSelect();
+    }
     if (nextPhase === 'dodge' && prevPhaseRef.current !== 'dodge') {
       sound.playWaveStart();
     }
@@ -246,10 +283,81 @@ export default function App() {
     }
   };
 
-  if (!playerId) {
+  useEffect(() => {
+    setCopied(false);
+    if (copyTimerRef.current !== null) {
+      window.clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = null;
+    }
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = null;
+      }
+    };
+  }, [roomCode]);
+
+  const navigateToRoom = (code: string) => {
+    const clean = code.trim().toUpperCase();
+    window.history.replaceState(null, '', `/?room=${clean}`);
+    hasSyncedRef.current = false;
+    setVfxEvent(null);
+    setPreferredPlayer(null);
+    setRoomCode(clean);
+  };
+
+  const handleCreateRoom = () => {
+    sound.unlock();
+    sound.playSelect();
+    navigateToRoom(generateRoomCode());
+  };
+
+  const handleJoinSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    const clean = joinInput.trim().toUpperCase();
+    if (!/^[A-Z0-9]{4,10}$/.test(clean)) {
+      setJoinError('Код: 4–10 латинских букв или цифр.');
+      return;
+    }
+    sound.unlock();
+    sound.playSelect();
+    setJoinError(null);
+    navigateToRoom(clean);
+  };
+
+  const handleCopyLink = () => {
+    if (!roomCode || !navigator.clipboard?.writeText) return;
+    const url = `${window.location.origin}/?room=${roomCode}`;
+    navigator.clipboard
+      .writeText(url)
+      .then(() => {
+        sound.playMenuTick();
+        setCopied(true);
+        if (copyTimerRef.current !== null) {
+          window.clearTimeout(copyTimerRef.current);
+        }
+        copyTimerRef.current = window.setTimeout(() => {
+          copyTimerRef.current = null;
+          setCopied(false);
+        }, 1800);
+      })
+      .catch(() => {});
+  };
+
+  const handleLeaveRoom = () => {
+    sound.playCancel();
+    window.history.replaceState(null, '', '/');
+    hasSyncedRef.current = false;
+    setVfxEvent(null);
+    setPreferredPlayer(null);
+    setRoomCode(null);
+  };
+
+  // 1) Room entry screen (Create / Join by code)
+  if (!roomCode) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-black px-6 py-12">
-        <div className="w-full max-w-2xl text-center">
+        <div className="w-full max-w-lg text-center">
           <div className="mb-6 flex justify-center">
             <NeuroAvatar emotion="smug" isThinking={false} />
           </div>
@@ -258,48 +366,262 @@ export default function App() {
             ПИКАП <span className="text-[#ff3b6b]">НЕЙРО.МИЛФЫ</span>
           </h1>
 
-          <p className="mx-auto mt-4 max-w-lg text-sm leading-relaxed text-zinc-300">
-            Ромком-дуэль для троих. Первый на{' '}
-            <span className="font-bold text-[#ff3b6b]">+100</span> получает поцелуй.
+          <p className="mx-auto mt-3.5 text-sm leading-relaxed text-zinc-300">
+            Комната на 3 игроков. Кидай одну ссылку друзьям — как все зайдут, стартуем.
           </p>
 
-          <div className="mt-8 grid gap-3.5 sm:grid-cols-3">
-            {PLAYER_OPTIONS.map((id) => {
-              const online = state?.players[id]?.connected ?? false;
-              return (
-                <a
-                  key={id}
-                  href={`?player=${id}`}
-                  className="flex flex-col items-center gap-2.5 rounded-none border-[3px] border-white bg-black px-5 py-6 transition-colors hover:border-[#ff3b6b] hover:bg-zinc-950"
-                >
-                  <span className="text-lg text-[#ff3b6b]" aria-hidden="true">
-                    {PLAYER_ACCENTS[id].symbol}
-                  </span>
-                  <span className="font-pixel text-[13px] uppercase text-white">Player{id}</span>
-                  <span className="text-xs text-zinc-400">
-                    {online ? 'в сети' : 'свободно'}
-                  </span>
-                </a>
-              );
-            })}
+          <button
+            type="button"
+            onClick={handleCreateRoom}
+            className="font-pixel mt-7 w-full rounded-none border-[3px] border-[#ff3b6b] bg-[#ff3b6b] px-6 py-4 text-xs uppercase text-black transition hover:bg-black hover:text-[#ff3b6b]"
+          >
+            Создать комнату
+          </button>
+
+          <form onSubmit={handleJoinSubmit} className="mt-4 flex flex-col gap-2.5 sm:flex-row">
+            <input
+              type="text"
+              value={joinInput}
+              onChange={(e) => {
+                setJoinInput(e.target.value.toUpperCase());
+                setJoinError(null);
+              }}
+              maxLength={10}
+              placeholder="КОД КОМНАТЫ (напр. K7M4P)"
+              className="min-w-0 flex-1 rounded-none border-2 border-white bg-black px-4 py-3 text-center font-mono text-sm font-bold uppercase tracking-widest text-white placeholder-zinc-500 outline-none focus:border-[#ff3b6b]"
+            />
+            <button
+              type="submit"
+              className="font-pixel shrink-0 rounded-none border-[3px] border-white bg-black px-5 py-3 text-[11px] uppercase text-white transition hover:border-[#ff3b6b] hover:bg-[#ff3b6b] hover:text-black"
+            >
+              Войти
+            </button>
+          </form>
+
+          {joinError && <p className="mt-2.5 text-xs font-bold text-[#ff3b6b]">* {joinError}</p>}
+        </div>
+      </div>
+    );
+  }
+
+  // 2) Rejected (room full / slot taken / invalid / server full)
+  if (rejectedReason) {
+    const msg =
+      rejectedReason === 'room_full'
+        ? `Комната ${roomCode} заполнена (3/3).`
+        : rejectedReason === 'slot_taken'
+          ? 'Этот слот уже занят другим игроком.'
+          : rejectedReason === 'server_full'
+            ? 'Сервер сейчас переполнен. Попробуйте чуть позже.'
+            : rejectedReason === 'rate_limited'
+              ? 'Слишком частые попытки создать комнату. Подождите секунду.'
+              : 'Неверный код комнаты.';
+
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-black px-6 py-12">
+        <div className="battle-frame w-full max-w-md px-6 py-8 text-center">
+          <p className="font-pixel text-xs uppercase leading-relaxed text-[#ff3b6b]">
+            НЕ УДАЛОСЬ ВОЙТИ
+          </p>
+          <p className="mt-3 text-sm text-white">{msg}</p>
+          <div className="mt-6 flex flex-col gap-2.5">
+            <button
+              type="button"
+              onClick={handleCreateRoom}
+              className="font-pixel rounded-none border-[3px] border-[#ff3b6b] bg-[#ff3b6b] px-5 py-3 text-[10px] uppercase text-black transition hover:bg-black hover:text-[#ff3b6b]"
+            >
+              Создать свою комнату
+            </button>
+            <button
+              type="button"
+              onClick={handleLeaveRoom}
+              className="font-pixel rounded-none border-2 border-white bg-black px-5 py-2.5 text-[10px] uppercase text-white transition hover:border-[#ff3b6b] hover:text-[#ff3b6b]"
+            >
+              Назад
+            </button>
           </div>
         </div>
       </div>
     );
   }
 
-  const players: Record<PlayerId, PlayerState> = state?.players ?? {
+  // 3) Waiting for server connection / wake-up (handles Render Free cold start cleanly)
+  if (!state || !playerId) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-black px-6 py-12">
+        <div className="w-full max-w-md text-center">
+          <div className="mb-5 flex justify-center">
+            <NeuroAvatar emotion="neutral" isThinking={true} />
+          </div>
+          <p className="font-pixel text-xs uppercase tracking-wider text-white">
+            ВХОД В #{roomCode}…
+          </p>
+          <p className="mt-3 text-xs leading-relaxed text-zinc-400">
+            Если сервер спал (Render Free), первое пробуждение займёт до 30–60 секунд — просто
+            подождите.
+          </p>
+          <button
+            type="button"
+            onClick={handleLeaveRoom}
+            className="mt-6 border-2 border-zinc-600 px-4 py-2 text-xs text-zinc-300 hover:border-white hover:text-white"
+          >
+            Отмена
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  const players: Record<PlayerId, PlayerState> = state.players ?? {
     '1': createEmptyPlayer('1'),
     '2': createEmptyPlayer('2'),
     '3': createEmptyPlayer('3'),
   };
+  const occupiedCount = PLAYER_OPTIONS.filter((id) => players[id].connected).length;
+  const phase = state.phase;
+
+  // 4) Room lobby waiting for players (auto-starts at 3/3, or manual start for 1–2)
+  if (phase === 'lobby') {
+    const inviteUrl = `${window.location.origin}/?room=${roomCode}`;
+    return (
+      <div className="flex min-h-screen flex-col bg-black">
+        <header className="flex items-center justify-between gap-3 border-b-2 border-zinc-800 px-4 py-2.5 sm:px-6">
+          <h1 className="font-pixel text-[12px] text-white sm:text-[14px]">
+            НЕЙРО<span className="text-[#ff3b6b]">.</span>МИЛФА
+          </h1>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={handleToggleMute}
+              className="flex h-8 w-8 items-center justify-center border-2 border-zinc-500 text-sm text-white transition hover:border-white"
+              title={muted ? 'Включить звук' : 'Выключить звук'}
+              aria-label={muted ? 'Включить звук' : 'Выключить звук'}
+            >
+              {muted ? '🔇' : '🔊'}
+            </button>
+            <button
+              type="button"
+              onClick={handleLeaveRoom}
+              className="h-8 border-2 border-zinc-500 px-3 text-xs font-bold text-white transition hover:border-[#ff3b6b] hover:text-[#ff3b6b]"
+            >
+              Выйти
+            </button>
+          </div>
+        </header>
+
+        {notice && (
+          <div className="flex items-center justify-between gap-3 border-b-2 border-[#facc15] bg-black px-5 py-2 text-xs font-bold text-[#facc15]">
+            <span>* {notice}</span>
+            <button
+              type="button"
+              onClick={dismissNotice}
+              className="text-zinc-400 hover:text-white"
+              aria-label="Закрыть уведомление"
+            >
+              ✕
+            </button>
+          </div>
+        )}
+
+        <main className="mx-auto flex w-full max-w-2xl flex-1 flex-col items-center justify-center px-5 py-8 text-center">
+          <div className="mb-5">
+            <NeuroAvatar emotion="smug" isThinking={false} />
+          </div>
+
+          <p className="font-pixel text-[11px] uppercase tracking-[0.2em] text-zinc-400">
+            ЛОББИ · КОМНАТА <span className="text-white">#{roomCode}</span>
+          </p>
+          <p className="mt-2 text-sm text-zinc-300">
+            Игроков в сети: <span className="font-bold text-[#ff3b6b]">{occupiedCount}/3</span> ·
+            автостарт, когда зайдут все трое
+          </p>
+
+          <div className="mt-6 grid w-full gap-3 sm:grid-cols-3">
+            {PLAYER_OPTIONS.map((id) => {
+              const slot = players[id];
+              const isMe = id === playerId;
+              return (
+                <div
+                  key={id}
+                  className={`flex flex-col items-center gap-2 rounded-none border-[3px] bg-black px-4 py-5 ${
+                    isMe
+                      ? 'border-white'
+                      : slot.connected
+                        ? 'border-[#ff3b6b]'
+                        : 'border-zinc-800'
+                  }`}
+                >
+                  <span
+                    className={`text-lg leading-none ${
+                      slot.connected ? 'text-[#ff3b6b]' : 'text-zinc-700'
+                    }`}
+                    aria-hidden="true"
+                  >
+                    {PLAYER_ACCENTS[id].symbol}
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <span
+                      className={`font-pixel text-[11px] uppercase ${
+                        slot.connected ? 'text-white' : 'text-zinc-500'
+                      }`}
+                    >
+                      Player{id}
+                    </span>
+                    {isMe && (
+                      <span className="font-pixel bg-[#ff3b6b] px-1 py-0.5 text-[8px] text-black">
+                        ВЫ
+                      </span>
+                    )}
+                  </div>
+                  <span
+                    className={`text-xs font-bold ${
+                      slot.connected ? 'text-zinc-200' : 'text-zinc-500'
+                    }`}
+                  >
+                    {slot.connected ? 'в сети' : 'ожидание…'}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="mt-6 flex w-full flex-col gap-2.5 sm:flex-row">
+            <div className="flex min-w-0 flex-1 items-center border-2 border-zinc-600 bg-black px-3 py-2 text-left text-xs text-zinc-300">
+              <span className="truncate font-mono">{inviteUrl}</span>
+            </div>
+            <button
+              type="button"
+              onClick={handleCopyLink}
+              className="font-pixel shrink-0 rounded-none border-[3px] border-white bg-black px-4 py-2.5 text-[10px] uppercase text-white transition hover:border-[#ff3b6b] hover:bg-[#ff3b6b] hover:text-black"
+            >
+              {copied ? 'Скопировано!' : 'Копировать'}
+            </button>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => {
+              sound.unlock();
+              sound.playSelect();
+              startMatch();
+            }}
+            disabled={!connected}
+            className="font-pixel mt-5 rounded-none border-[3px] border-[#facc15] bg-black px-6 py-3.5 text-[11px] uppercase text-[#facc15] transition hover:bg-[#facc15] hover:text-black disabled:opacity-40"
+          >
+            {occupiedCount >= 3 ? 'Старт!' : `Начать сейчас (${occupiedCount}/3)`}
+          </button>
+        </main>
+      </div>
+    );
+  }
+
+  // 5) Active Battle Stage
   const me = players[playerId];
-  const phase = state?.phase ?? 'action';
-  const emotion: Emotion = state?.emotion ?? 'neutral';
-  const winner = state?.winnerId ? players[state.winnerId] : null;
+  const emotion: Emotion = state.emotion ?? 'neutral';
+  const winner = state.winnerId ? players[state.winnerId] : null;
   const isTyping = Boolean(lastBubble) && typedCount < fullBubbleText.length;
   const visibleText = lastBubble ? fullBubbleText.slice(0, typedCount) : '';
-  const bannerText = state?.bannerText ?? null;
+  const bannerText = state.bannerText ?? null;
   const isCleanDodgeBanner = Boolean(bannerText?.startsWith('БЕЗ ЦАРАПИН'));
   const bubbleEmotionLabel = EMOTION_LABELS[bubbleEmotion];
 
@@ -307,34 +629,38 @@ export default function App() {
     <div className="flex min-h-screen w-full flex-col bg-black lg:h-screen lg:overflow-hidden">
       <VfxLayer event={vfxEvent} />
 
-      {/* Strict monochrome + single rose header */}
       <header className="flex flex-wrap items-center justify-between gap-3 border-b-2 border-zinc-800 px-4 py-2.5 sm:px-6">
         <div className="flex flex-wrap items-center gap-3.5">
           <h1 className="font-pixel text-[12px] leading-none text-white sm:text-[14px]">
             НЕЙРО<span className="text-[#ff3b6b]">.</span>МИЛФА
           </h1>
 
+          <button
+            type="button"
+            onClick={handleCopyLink}
+            className="border border-zinc-600 px-2 py-0.5 font-mono text-[11px] font-bold text-zinc-200 transition hover:border-[#ff3b6b] hover:text-[#ff3b6b]"
+            title="Нажми, чтобы скопировать ссылку на комнату"
+          >
+            {copied ? 'СКОПИРОВАНО' : `#${roomCode}`}
+          </button>
+
           <span className="flex items-center gap-1.5 text-xs text-zinc-300">
-            <span
-              className={`h-2 w-2 ${connected ? 'bg-white' : 'bg-[#ff3b6b]'}`}
-            />
+            <span className={`h-2 w-2 ${connected ? 'bg-white' : 'bg-[#ff3b6b]'}`} />
             {connected ? 'онлайн' : 'связь…'}
           </span>
 
-          {state && (
-            <span
-              className="max-w-[200px] truncate text-xs text-zinc-400"
-              title={
-                state.aiMode === 'groq'
-                  ? `Подключена модель Groq: ${state.aiModel}`
-                  : 'Локальный Demo AI'
-              }
-            >
-              {state.aiMode === 'groq' ? state.aiModel : 'demo ai'}
-            </span>
-          )}
+          <span
+            className="max-w-[180px] truncate text-xs text-zinc-400"
+            title={
+              state.aiMode === 'groq'
+                ? `Подключена модель Groq: ${state.aiModel}`
+                : 'Локальный Demo AI'
+            }
+          >
+            {state.aiMode === 'groq' ? state.aiModel : 'demo ai'}
+          </span>
 
-          {state && state.roundCount > 0 && (
+          {state.roundCount > 0 && (
             <span className="hidden text-xs text-zinc-400 sm:inline">ход {state.roundCount}</span>
           )}
         </div>
@@ -350,23 +676,10 @@ export default function App() {
             {muted ? '🔇' : '🔊'}
           </button>
 
-          <div className="flex items-center border-2 border-zinc-500">
-            {PLAYER_OPTIONS.map((id) => (
-              <a
-                key={id}
-                href={`?player=${id}`}
-                target={id === playerId ? undefined : '_blank'}
-                rel={id === playerId ? undefined : 'noreferrer'}
-                className={`px-2.5 py-1 text-xs font-bold transition-colors ${
-                  id === playerId
-                    ? 'bg-white text-black'
-                    : 'text-zinc-300 hover:bg-zinc-900 hover:text-white'
-                }`}
-              >
-                P{id}
-              </a>
-            ))}
-          </div>
+          <span className="hidden border-2 border-zinc-600 px-2.5 py-1 font-mono text-xs font-bold text-white sm:inline-flex sm:items-center sm:gap-1.5">
+            <span className="text-[#ff3b6b]">{PLAYER_ACCENTS[playerId].symbol}</span>
+            {me.name}
+          </span>
 
           <button
             type="button"
@@ -375,6 +688,14 @@ export default function App() {
             className="h-8 border-2 border-zinc-500 px-3 text-xs font-bold text-white transition hover:border-[#ff3b6b] hover:text-[#ff3b6b] disabled:cursor-not-allowed disabled:opacity-40"
           >
             Сброс
+          </button>
+
+          <button
+            type="button"
+            onClick={handleLeaveRoom}
+            className="h-8 border-2 border-zinc-600 px-2.5 text-xs font-bold text-zinc-300 transition hover:border-white hover:text-white"
+          >
+            Выйти
           </button>
         </div>
       </header>
@@ -393,14 +714,12 @@ export default function App() {
         </div>
       )}
 
-      {/* Centered full-focus battle stage */}
       <main className="chat-scroll mx-auto flex min-h-0 w-full max-w-[1060px] flex-1 flex-col justify-between gap-3 overflow-y-auto px-4 py-3.5 sm:px-8">
-        {/* Alt-Mommy Sprite + Crisp Dialogue Box */}
         <section className="flex shrink-0 flex-col items-center gap-3.5 sm:flex-row sm:items-start sm:gap-5">
           <NeuroAvatar
             emotion={emotion}
-            isThinking={Boolean(state?.isThinking)}
-            isTalking={isTyping && !state?.isThinking}
+            isThinking={Boolean(state.isThinking)}
+            isTalking={isTyping && !state.isThinking}
             shakeKey={shakeKey}
           />
 
@@ -411,7 +730,7 @@ export default function App() {
             }`}
             title={isTyping ? 'Нажми, чтобы показать текст сразу' : undefined}
           >
-            {state?.isThinking ? (
+            {state.isThinking ? (
               <div className="flex flex-1 flex-col justify-center">
                 <p className="text-base leading-relaxed text-zinc-200">
                   * НЕЙРО.МИЛФА оценивает ход
@@ -469,9 +788,8 @@ export default function App() {
           </div>
         </section>
 
-        {/* Center Floating Text / Bullet Arena / Victory Slot */}
         <section className="relative flex min-h-[120px] shrink-0 flex-1 flex-col items-center justify-center py-0.5">
-          {phase === 'dodge' && state?.activeWave ? (
+          {phase === 'dodge' && state.activeWave ? (
             <div className="w-full">
               <BulletArena
                 wave={state.activeWave}
@@ -516,19 +834,18 @@ export default function App() {
             </p>
           )}
           <FloatingTextOverlay
-            ready={state !== null}
+            ready={true}
             visible={phase === 'thinking'}
-            lastPlayerLine={state?.lastPlayerLine ?? null}
-            lastBubble={state?.lastBubble ?? null}
+            lastPlayerLine={state.lastPlayerLine ?? null}
+            lastBubble={state.lastBubble ?? null}
           />
         </section>
 
-        {/* Big Monochrome + Rose Party HUD & Command Dock */}
         <div className="flex shrink-0 flex-col gap-3">
           <PartyHud
             players={players}
             currentPlayerId={playerId}
-            winnerId={state?.winnerId ?? null}
+            winnerId={state.winnerId ?? null}
           />
           <ActionMenu
             player={me}

@@ -114,13 +114,15 @@ export function ActionMenu({
 
   const statusLabel = !connected
     ? 'НЕТ СВЯЗИ'
-    : phase === 'dodge'
-      ? 'УКЛОНЯЙСЯ'
-      : phase === 'thinking'
-        ? 'ХОД СОПЕРНИЦЫ'
-        : phase === 'gameover'
-          ? 'БОЙ ОКОНЧЕН'
-          : null;
+    : phase === 'lobby'
+      ? 'ОЖИДАНИЕ ИГРОКОВ'
+      : phase === 'dodge'
+        ? 'УКЛОНЯЙСЯ'
+        : phase === 'thinking'
+          ? 'ХОД СОПЕРНИЦЫ'
+          : phase === 'gameover'
+            ? 'БОЙ ОКОНЧЕН'
+            : null;
 
   const baseCmdClass = (active: boolean) =>
     !isActionable
