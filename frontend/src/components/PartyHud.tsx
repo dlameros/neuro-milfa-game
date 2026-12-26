@@ -38,11 +38,11 @@ export function PartyHud({
         const borderColor = isWinner
           ? '#facc15'
           : player.knockedOutInWave
-            ? '#ef4444'
+            ? '#ff3b6b'
             : isMe
-              ? accent.heartHex
+              ? '#ffffff'
               : player.connected
-                ? `${accent.heartHex}90`
+                ? '#a1a1aa'
                 : '#3f3f46';
 
         return (
@@ -55,12 +55,12 @@ export function PartyHud({
             <div className="flex items-center justify-between gap-2">
               <div className="flex min-w-0 items-center gap-2">
                 <span
-                  className="h-2.5 w-2.5 shrink-0"
-                  style={{
-                    backgroundColor: player.connected ? accent.heartHex : '#52525b',
-                  }}
+                  className="shrink-0 text-sm leading-none"
+                  style={{ color: player.connected ? (isMe ? '#ff3b6b' : '#ffffff') : '#52525b' }}
                   title={player.connected ? 'В сети' : 'Не в сети'}
-                />
+                >
+                  {accent.symbol}
+                </span>
                 <span
                   className="font-pixel truncate text-[12px] uppercase text-white"
                   title={player.name}
@@ -68,20 +68,17 @@ export function PartyHud({
                   {player.name}
                 </span>
                 {isMe && (
-                  <span
-                    className="font-pixel shrink-0 px-1.5 py-0.5 text-[9px] uppercase text-black"
-                    style={{ backgroundColor: accent.heartHex }}
-                  >
+                  <span className="font-pixel shrink-0 bg-[#ff3b6b] px-1.5 py-0.5 text-[9px] uppercase text-black">
                     ВЫ
                   </span>
                 )}
                 {isWinner ? (
-                  <span className="shrink-0 text-sm leading-none" title="Победитель">
-                    💋
+                  <span className="shrink-0 text-sm leading-none text-[#facc15]" title="Победитель">
+                    ♥
                   </span>
                 ) : (
                   isLeader && (
-                    <span className="shrink-0 text-sm leading-none text-amber-300" title="Лидер">
+                    <span className="shrink-0 text-sm leading-none text-[#facc15]" title="Лидер">
                       ★
                     </span>
                   )
@@ -92,10 +89,10 @@ export function PartyHud({
                 <span
                   className={`shrink-0 text-[14px] font-bold leading-none tabular-nums ${
                     player.lastDelta > 0
-                      ? 'text-emerald-400'
+                      ? 'text-[#ff3b6b]'
                       : player.lastDelta < 0
-                        ? 'text-sky-400'
-                        : 'text-zinc-400'
+                        ? 'text-zinc-400'
+                        : 'text-zinc-500'
                   }`}
                 >
                   {player.lastDelta > 0 ? `+${player.lastDelta}` : player.lastDelta}
@@ -103,40 +100,40 @@ export function PartyHud({
               )}
             </div>
 
-            {/* HP */}
+            {/* HP — crisp white bar (flashes rose on low HP) */}
             <div className="flex items-center gap-2.5">
               <span className="font-pixel w-12 shrink-0 text-[10px] text-zinc-300">HP</span>
-              <div className="relative h-4 flex-1 border-2 border-zinc-600 bg-black">
+              <div className="relative h-4 flex-1 border-2 border-zinc-500 bg-black">
                 <div
-                  className={`pixel-bar-fill h-full transition-all duration-200 ${
-                    isLowHp ? 'animate-pulse bg-red-500' : 'bg-emerald-400'
+                  className={`h-full transition-all duration-200 ${
+                    isLowHp ? 'animate-pulse bg-[#ff3b6b]' : 'bg-white'
                   }`}
                   style={{ width: `${hpPct}%` }}
                 />
               </div>
               <span
                 className={`w-[72px] shrink-0 text-right text-[14px] font-bold leading-none tabular-nums ${
-                  isLowHp ? 'text-red-400' : 'text-white'
+                  isLowHp ? 'text-[#ff3b6b]' : 'text-white'
                 }`}
               >
                 {safeHp}/{safeMaxHp}
               </span>
             </div>
 
-            {/* Sympathy (-100..+100) */}
+            {/* Sympathy (-100..+100) — grey left, signature rose right */}
             <div className="flex items-center gap-2.5">
               <span className="font-pixel w-12 shrink-0 text-[10px] text-zinc-300">СИМП</span>
-              <div className="relative h-4 flex-1 border-2 border-zinc-600 bg-black">
+              <div className="relative h-4 flex-1 border-2 border-zinc-500 bg-black">
                 <div className="absolute inset-y-0 left-1/2 z-10 w-[2px] -translate-x-1/2 bg-white" />
                 {negWidth > 0 && (
                   <div
-                    className="pixel-bar-fill absolute inset-y-0 right-1/2 bg-sky-400 transition-all duration-300"
+                    className="absolute inset-y-0 right-1/2 bg-zinc-500 transition-all duration-300"
                     style={{ width: `${negWidth}%` }}
                   />
                 )}
                 {posWidth > 0 && (
                   <div
-                    className="pixel-bar-fill absolute inset-y-0 left-1/2 bg-rose-400 transition-all duration-300"
+                    className="absolute inset-y-0 left-1/2 bg-[#ff3b6b] transition-all duration-300"
                     style={{ width: `${posWidth}%` }}
                   />
                 )}
@@ -144,39 +141,39 @@ export function PartyHud({
               <span
                 className={`w-[72px] shrink-0 text-right text-[15px] font-bold leading-none tabular-nums ${
                   symp >= 85
-                    ? 'text-yellow-300'
+                    ? 'text-[#facc15]'
                     : symp > 0
-                      ? 'text-rose-300'
+                      ? 'text-[#ff3b6b]'
                       : symp < 0
-                        ? 'text-sky-300'
-                        : 'text-zinc-300'
+                        ? 'text-zinc-400'
+                        : 'text-white'
                 }`}
               >
                 {formattedSymp}
               </span>
             </div>
 
-            {/* TP */}
+            {/* TP — rare Undertale/Deltarune yellow */}
             <div className="flex items-center gap-2.5">
-              <span className="font-pixel w-12 shrink-0 text-[10px] text-amber-300">TP</span>
-              <div className="relative h-4 flex-1 border-2 border-zinc-600 bg-black">
+              <span className="font-pixel w-12 shrink-0 text-[10px] text-[#facc15]">TP</span>
+              <div className="relative h-4 flex-1 border-2 border-zinc-500 bg-black">
                 <div
-                  className="pixel-bar-fill h-full bg-amber-300 transition-all duration-200"
+                  className="h-full bg-[#facc15] transition-all duration-200"
                   style={{ width: `${tp}%` }}
                 />
               </div>
-              <span className="w-[72px] shrink-0 text-right text-[15px] font-bold leading-none tabular-nums text-amber-200">
+              <span className="w-[72px] shrink-0 text-right text-[15px] font-bold leading-none tabular-nums text-[#facc15]">
                 {tp}%
               </span>
             </div>
 
-            {/* Active buffs */}
+            {/* Active buffs (strict monochrome + rose) */}
             {(hasBuffs || player.knockedOutInWave) && (
               <div className="flex flex-wrap items-center gap-2.5 pt-0.5 text-[11px] font-bold uppercase tracking-wider">
-                {player.buffPoem && <span className="text-rose-300">+6 СТИХИ</span>}
-                {player.buffShield && <span className="text-sky-300">ЩИТ</span>}
-                {player.buffCalm && <span className="text-emerald-300">МЯГКО</span>}
-                {player.knockedOutInWave && <span className="text-red-400">НОКДАУН</span>}
+                {player.buffPoem && <span className="text-[#ff3b6b]">+6 СТИХИ</span>}
+                {player.buffShield && <span className="text-white">ЩИТ</span>}
+                {player.buffCalm && <span className="text-zinc-300">МЯГКО</span>}
+                {player.knockedOutInWave && <span className="text-[#ff3b6b]">НОКДАУН</span>}
               </div>
             )}
           </div>

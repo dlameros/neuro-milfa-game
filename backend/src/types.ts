@@ -6,7 +6,16 @@ export type Emotion = 'neutral' | 'blush' | 'smug' | 'angry';
 
 export type BattlePhase = 'action' | 'thinking' | 'dodge' | 'gameover';
 
-export type WavePattern = 'hearts' | 'needles' | 'storm' | 'bubbles';
+export type WavePattern =
+  | 'love_letters'
+  | 'kiss_marks'
+  | 'cupid_arrows'
+  | 'heartbeat_wave'
+  | 'champagne_rain'
+  | 'eyelash_sweep'
+  | 'red_flags'
+  | 'ring_spiral'
+  | 'gaze_beams';
 
 export type ActId = 'compliment' | 'self_irony' | 'tease_rival' | 'deep_gaze';
 
@@ -63,6 +72,7 @@ export interface LastBubble {
   emotion: Emotion;
   durationMs: number;
   timestamp: number;
+  isErrorFallback?: boolean;
 }
 
 export type ChatMessage =

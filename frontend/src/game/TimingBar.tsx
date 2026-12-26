@@ -120,7 +120,7 @@ export function TimingBar({ phrasePreview, onComplete, onCancel }: TimingBarProp
       className="battle-frame cursor-pointer select-none px-5 py-4 text-center"
     >
       <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 text-[10px] font-bold uppercase">
-        <span className="font-pixel text-amber-300">ПОДАЧА ФРАЗЫ</span>
+        <span className="font-pixel text-[#facc15]">ПОДАЧА ФРАЗЫ</span>
         <span className="text-zinc-400">ПРОБЕЛ / клик · ESC назад</span>
       </div>
       <p className="mb-3 truncate text-sm italic text-zinc-200">«{phrasePreview}»</p>
@@ -128,11 +128,11 @@ export function TimingBar({ phrasePreview, onComplete, onCancel }: TimingBarProp
       <div className="relative mx-auto h-10 w-full max-w-md overflow-hidden border-2 border-white bg-black">
         {/* Target reticle */}
         <div
-          className="absolute inset-y-0 left-1/2 -translate-x-1/2 bg-rose-900/50"
+          className="absolute inset-y-0 left-1/2 -translate-x-1/2 bg-[#ff3b6b]/25"
           style={{ width: '64%' }}
         />
         <div
-          className="absolute inset-y-0 left-1/2 -translate-x-1/2 border-x-2 border-amber-300 bg-amber-300/35"
+          className="absolute inset-y-0 left-1/2 -translate-x-1/2 border-x-2 border-[#facc15] bg-[#facc15]/30"
           style={{ width: '26%' }}
         />
         <div className="absolute inset-y-0 left-1/2 w-[2px] -translate-x-1/2 bg-white" />
@@ -141,9 +141,9 @@ export function TimingBar({ phrasePreview, onComplete, onCancel }: TimingBarProp
         <div
           className={`absolute inset-y-0 w-3 -translate-x-1/2 ${
             resolved === 'crit'
-              ? 'bg-amber-300'
+              ? 'bg-[#facc15]'
               : resolved === 'normal'
-                ? 'bg-rose-400'
+                ? 'bg-[#ff3b6b]'
                 : 'bg-white'
           }`}
           style={{ left: `${pos}%` }}
@@ -151,8 +151,8 @@ export function TimingBar({ phrasePreview, onComplete, onCancel }: TimingBarProp
       </div>
 
       <div className="font-pixel mt-2.5 h-4 text-[10px] uppercase">
-        {resolved === 'crit' && <span className="text-amber-300">КРИТ! +4</span>}
-        {resolved === 'normal' && <span className="text-rose-300">НОРМАЛЬНО</span>}
+        {resolved === 'crit' && <span className="text-[#facc15]">КРИТ! +4</span>}
+        {resolved === 'normal' && <span className="text-[#ff3b6b]">НОРМАЛЬНО</span>}
         {!resolved && <span className="text-zinc-400">ЦЕЛЬ: ЗОЛОТОЙ ЦЕНТР (+4)</span>}
       </div>
     </div>

@@ -10,16 +10,16 @@
   }
 
   body {
-    background-color: #050507;
-    color: #f4f4f5;
+    background-color: #000000;
+    color: #ffffff;
     font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
   }
 }
 
 @layer components {
   .thought-card {
-    background-color: #0c0a04;
-    border: 2px dashed rgba(250, 204, 21, 0.65);
+    background-color: #000000;
+    border: 2px dashed #ff3b6b;
   }
 
   .battle-frame {
@@ -27,16 +27,6 @@
     border: 3px solid #ffffff;
     border-radius: 0px;
     box-shadow: inset 0 0 0 2px #000000, inset 0 0 0 4px #27272a;
-  }
-
-  .pixel-bar-fill {
-    background-image: repeating-linear-gradient(
-      to right,
-      transparent 0px,
-      transparent 10px,
-      rgba(0, 0, 0, 0.32) 10px,
-      rgba(0, 0, 0, 0.32) 12px
-    );
   }
 }
 
@@ -54,28 +44,35 @@
   font-family: 'Press Start 2P', monospace;
 }
 
-.pixelated {
-  image-rendering: pixelated;
-  image-rendering: crisp-edges;
+.pixel-outline {
+  text-shadow:
+    0 2px 0 #000,
+    2px 0 0 #000,
+    -2px 0 0 #000,
+    0 -2px 0 #000,
+    2px 2px 0 #000,
+    -2px -2px 0 #000,
+    2px -2px 0 #000,
+    -2px 2px 0 #000;
 }
 
 @keyframes portrait-breathe {
   0%,
   100% {
-    transform: translateY(0px) scale(1.03);
+    transform: translateY(0px);
   }
   50% {
-    transform: translateY(-2px) scale(1.03);
+    transform: translateY(-2px);
   }
 }
 
 .animate-portrait-breathe {
-  animation: portrait-breathe 4.4s steps(2, end) infinite;
+  animation: portrait-breathe 3.6s steps(2, end) infinite;
 }
 
 @keyframes emotion-flash {
   0% {
-    opacity: 0.4;
+    opacity: 0.55;
   }
   100% {
     opacity: 0;
@@ -83,7 +80,8 @@
 }
 
 .animate-emotion-flash {
-  animation: emotion-flash 0.3s steps(3, end) forwards;
+  opacity: 0;
+  animation: emotion-flash 0.28s steps(3, end) forwards;
 }
 
 @keyframes portrait-shake {
@@ -92,10 +90,10 @@
     transform: translateX(0px);
   }
   20% {
-    transform: translateX(-6px);
+    transform: translateX(-7px);
   }
   40% {
-    transform: translateX(6px);
+    transform: translateX(7px);
   }
   60% {
     transform: translateX(-4px);
@@ -106,7 +104,7 @@
 }
 
 .animate-portrait-shake {
-  animation: portrait-shake 0.32s steps(5, end) both;
+  animation: portrait-shake 0.3s steps(5, end) both;
 }
 
 @keyframes kiss-ready {
@@ -180,25 +178,98 @@
   animation-fill-mode: forwards;
 }
 
-.pixel-outline {
-  text-shadow:
-    0 2px 0 #000,
-    2px 0 0 #000,
-    -2px 0 0 #000,
-    0 -2px 0 #000,
-    2px 2px 0 #000,
-    -2px -2px 0 #000,
-    2px -2px 0 #000,
-    -2px 2px 0 #000;
+/* Romcom VFX burst animations */
+@keyframes vfx-burst {
+  0% {
+    opacity: 0;
+    transform: translate(0px, 0px) scale(0.5) rotate(0deg);
+  }
+  18% {
+    opacity: 1;
+    transform: translate(calc(var(--vx) * 0.4), calc(var(--vy) * 0.4)) scale(1.15) rotate(var(--rot));
+  }
+  100% {
+    opacity: 0;
+    transform: translate(var(--vx), var(--vy)) scale(0.75) rotate(calc(var(--rot) * 1.8));
+  }
+}
+
+.animate-vfx-burst {
+  animation: vfx-burst 1.05s ease-out forwards;
+}
+
+@keyframes vfx-stamp {
+  0% {
+    opacity: 0;
+    transform: scale(0.5) rotate(-8deg);
+  }
+  16% {
+    opacity: 1;
+    transform: scale(1.18) rotate(-4deg);
+  }
+  70% {
+    opacity: 1;
+    transform: scale(1) rotate(-3deg) translateY(-10px);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.1) rotate(-2deg) translateY(-28px);
+  }
+}
+
+.animate-vfx-stamp {
+  animation: vfx-stamp 1.3s ease-out forwards;
+}
+
+@keyframes vfx-flash {
+  0% {
+    opacity: 0.35;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+.animate-vfx-flash {
+  opacity: 0;
+  animation: vfx-flash 0.3s ease-out forwards;
+}
+
+@keyframes vfx-fall {
+  0% {
+    opacity: 0;
+    transform: translateY(-40px) scale(0.9) rotate(0deg);
+  }
+  12% {
+    opacity: 1;
+  }
+  88% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(108vh) scale(1.1) rotate(var(--rot));
+  }
+}
+
+.animate-vfx-fall {
+  animation: vfx-fall var(--dur, 2.8s) linear forwards;
 }
 
 @media (prefers-reduced-motion: reduce) {
   .animate-portrait-breathe,
   .animate-kiss-ready,
-  .animate-emotion-flash,
-  .animate-portrait-shake,
-  .animate-menu-pop {
+  .animate-menu-pop,
+  .animate-vfx-stamp {
     animation: none;
+  }
+  .animate-emotion-flash,
+  .animate-vfx-flash,
+  .animate-vfx-burst,
+  .animate-vfx-fall {
+    display: none;
+    animation: none;
+    opacity: 0;
   }
   .animate-float-dissolve {
     animation-name: float-dissolve-reduced;

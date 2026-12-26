@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { LastBubble, LastPlayerLine } from '../types';
 
-// Dominant lifted wine-rose accent sampled from /character/neutral.jpg (hue ~330°-345°)
-export const MILFA_PALETTE_HEX = '#e07b9d';
+// Single Helltaker-inspired crimson-rose signature accent
+export const MILFA_PALETTE_HEX = '#ff3b6b';
 
 interface PopupItem {
   key: string;
@@ -49,7 +49,6 @@ export function FloatingTextOverlay({
       return;
     }
 
-    // Cleared by game:reset
     if (!lastPlayerLine && !lastBubble) {
       clearHideTimer();
       seenPlayerIdRef.current = null;
@@ -120,7 +119,7 @@ export function FloatingTextOverlay({
       >
         <span
           className="font-pixel pixel-outline text-[10px] uppercase tracking-[0.2em]"
-          style={{ color: popup.kind === 'milfa' ? MILFA_PALETTE_HEX : '#d4d4d8' }}
+          style={{ color: popup.kind === 'milfa' ? MILFA_PALETTE_HEX : '#a1a1aa' }}
         >
           {popup.speaker}
         </span>

@@ -220,9 +220,9 @@ function handlePickup(playerId: PlayerId, text: string, critRequested: boolean):
         playerId,
         aiResult.publicReply,
         aiResult.exclusiveThought,
-        aiResult.sympathyDelta,
+        0,
         aiResult.emotion,
-        { bonusDelta: poemBonus + critBonus, crit: critRequested || poemBonus > 0 },
+        { skipClampBase: true, isErrorFallback: true },
       );
       broadcastState();
       io.emit('error:notice', { message: aiResult.errorMessage });

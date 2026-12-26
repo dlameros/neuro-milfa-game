@@ -6,7 +6,16 @@ export type Emotion = 'neutral' | 'blush' | 'smug' | 'angry';
 
 export type BattlePhase = 'action' | 'thinking' | 'dodge' | 'gameover';
 
-export type WavePattern = 'hearts' | 'needles' | 'storm' | 'bubbles';
+export type WavePattern =
+  | 'love_letters'
+  | 'kiss_marks'
+  | 'cupid_arrows'
+  | 'heartbeat_wave'
+  | 'champagne_rain'
+  | 'eyelash_sweep'
+  | 'red_flags'
+  | 'ring_spiral'
+  | 'gaze_beams';
 
 export type ActId = 'compliment' | 'self_irony' | 'tease_rival' | 'deep_gaze';
 
@@ -63,6 +72,7 @@ export interface LastBubble {
   emotion: Emotion;
   durationMs: number;
   timestamp: number;
+  isErrorFallback?: boolean;
 }
 
 export type ChatMessage =
@@ -125,31 +135,34 @@ export interface HeartPos {
 
 export const PLAYER_ACCENTS: Record<
   PlayerId,
-  { badge: string; border: string; bubble: string; text: string; dot: string; heartHex: string }
+  { symbol: string; badge: string; border: string; bubble: string; text: string; dot: string; heartHex: string }
 > = {
   '1': {
-    badge: 'bg-sky-500/15 text-sky-200 border-sky-400/35',
-    border: 'border-sky-400/60',
-    bubble: 'bg-sky-500/15 border-sky-400/35',
-    text: 'text-sky-300',
-    dot: 'bg-sky-400',
-    heartHex: '#38bdf8',
+    symbol: '♥',
+    badge: 'bg-black text-white border-white',
+    border: 'border-white',
+    bubble: 'bg-black border-white',
+    text: 'text-white',
+    dot: 'bg-[#ff3b6b]',
+    heartHex: '#ff3b6b',
   },
   '2': {
-    badge: 'bg-emerald-500/15 text-emerald-200 border-emerald-400/35',
-    border: 'border-emerald-400/60',
-    bubble: 'bg-emerald-500/15 border-emerald-400/35',
-    text: 'text-emerald-300',
-    dot: 'bg-emerald-400',
-    heartHex: '#34d399',
+    symbol: '◆',
+    badge: 'bg-black text-zinc-200 border-zinc-300',
+    border: 'border-zinc-300',
+    bubble: 'bg-black border-zinc-300',
+    text: 'text-zinc-200',
+    dot: 'bg-zinc-200',
+    heartHex: '#e4e4e7',
   },
   '3': {
-    badge: 'bg-fuchsia-500/15 text-fuchsia-200 border-fuchsia-400/35',
-    border: 'border-fuchsia-400/60',
-    bubble: 'bg-fuchsia-500/15 border-fuchsia-400/35',
-    text: 'text-fuchsia-300',
-    dot: 'bg-fuchsia-400',
-    heartHex: '#e879f9',
+    symbol: '▲',
+    badge: 'bg-black text-zinc-400 border-zinc-500',
+    border: 'border-zinc-500',
+    bubble: 'bg-black border-zinc-500',
+    text: 'text-zinc-400',
+    dot: 'bg-zinc-400',
+    heartHex: '#a1a1aa',
   },
 };
 

@@ -48,17 +48,34 @@ export function deriveEmotion(delta: number): Emotion {
   return 'neutral';
 }
 
-export function patternForEmotion(emotion: Emotion): { pattern: WavePattern; title: string } {
-  switch (emotion) {
-    case 'blush':
-      return { pattern: 'hearts', title: 'ВИХРЬ СЕРДЕЦ' };
-    case 'smug':
-      return { pattern: 'needles', title: 'ЯЗВИТЕЛЬНЫЕ ШПИЛЬКИ' };
-    case 'angry':
-      return { pattern: 'storm', title: 'ГНЕВ КОРОЛЕВЫ' };
-    default:
-      return { pattern: 'bubbles', title: 'ИГРИСТЫЙ ФЛИРТ' };
-  }
+const WAVE_TITLES: Record<WavePattern, string> = {
+  love_letters: 'ЛЮБОВНЫЕ ПИСЬМА',
+  kiss_marks: 'СЛЕДЫ ПОМАДЫ',
+  cupid_arrows: 'СТРЕЛЫ АМУРА',
+  heartbeat_wave: 'ПУЛЬС СЕРДЦА',
+  champagne_rain: 'БРЫЗГИ ИГРИСТОГО',
+  eyelash_sweep: 'РОКОВОЙ ВЗГЛЯД',
+  red_flags: 'КРАСНЫЕ ФЛАЖКИ',
+  ring_spiral: 'КОЛЬЦА ОЧАРОВАНИЯ',
+  gaze_beams: 'ПРОЖИГАЕТ ВЗГЛЯДОМ',
+};
+
+const EMOTION_PATTERNS: Record<Emotion, readonly WavePattern[]> = {
+  blush: ['love_letters', 'kiss_marks', 'heartbeat_wave', 'ring_spiral'],
+  smug: ['cupid_arrows', 'eyelash_sweep', 'red_flags', 'love_letters'],
+  angry: ['gaze_beams', 'red_flags', 'cupid_arrows', 'eyelash_sweep'],
+  neutral: ['champagne_rain', 'heartbeat_wave', 'ring_spiral', 'kiss_marks'],
+};
+
+export function patternForEmotion(
+  emotion: Emotion,
+  excludePattern?: WavePattern | null,
+): { pattern: WavePattern; title: string } {
+  const pool = EMOTION_PATTERNS[emotion] ?? EMOTION_PATTERNS.neutral;
+  const candidates =
+    excludePattern && pool.length >= 2 ? pool.filter((p) => p !== excludePattern) : pool;
+  const pattern = candidates[Math.floor(Math.random() * candidates.length)] ?? pool[0];
+  return { pattern, title: WAVE_TITLES[pattern] };
 }
 
 function createPlayer(id: PlayerId, connected: boolean): PlayerState {
@@ -113,6 +130,7 @@ export class GameSession {
   private phase: BattlePhase = 'action';
   private emotion: Emotion = 'neutral';
   private activeWave: ActiveWave | null = null;
+  private lastWavePattern: WavePattern | null = null;
   private lastPlayerLine: LastPlayerLine | null = null;
   private lastBubble: LastBubble | null = null;
   private bannerText: string | null = null;
@@ -323,7 +341,7 @@ export class GameSession {
     exclusiveThought: string,
     rawDelta: number,
     emotion: Emotion,
-    options?: { bonusDelta?: number; crit?: boolean; skipClampBase?: boolean },
+    options?: { bonusDelta?: number; crit?: boolean; skipClampBase?: boolean; isErrorFallback?: boolean },
   ): { delta: number; newSympathy: number; won: boolean } {
     const baseDelta = options?.skipClampBase
       ? Math.round(rawDelta)
@@ -368,6 +386,7 @@ export class GameSession {
       emotion,
       durationMs: computeReadingDurationMs(publicReply),
       timestamp: now,
+      isErrorFallback: options?.isErrorFallback,
     };
 
     let won = false;
@@ -389,7 +408,8 @@ export class GameSession {
   }
 
   startWave(attackerPlayerId: PlayerId, emotion: Emotion): ActiveWave {
-    const { pattern, title } = patternForEmotion(emotion);
+    const { pattern, title } = patternForEmotion(emotion, this.lastWavePattern);
+    this.lastWavePattern = pattern;
     const maxSympathy = Math.max(...PLAYER_IDS.map((id) => this.players[id].sympathy));
     const intensity: 1 | 2 | 3 = maxSympathy >= 65 || emotion === 'angry' ? 3 : maxSympathy >= 30 ? 2 : 1;
     const calmModifier = PLAYER_IDS.some((id) => this.players[id].buffCalm);
@@ -514,6 +534,7 @@ export class GameSession {
     this.phase = 'action';
     this.emotion = 'neutral';
     this.activeWave = null;
+    this.lastWavePattern = null;
     this.lastPlayerLine = null;
     this.lastBubble = null;
     this.bannerText = 'Новый раунд! Покажи свой шарм.';
