@@ -51,6 +51,8 @@ const io = new Server(server, {
 
 let processingQueue: Promise<void> = Promise.resolve();
 let waveTimer: NodeJS.Timeout | null = null;
+let cancelActiveDelay: (() => void) | null = null;
+let activeTurnAbort: AbortController | null = null;
 const lastMessageAt = new Map<string, number>();
 const lastHitAt = new Map<PlayerId, number>();
 const lastGrazeAt = new Map<PlayerId, number>();
@@ -65,6 +67,55 @@ function clearWaveTimer(): void {
     clearTimeout(waveTimer);
     waveTimer = null;
   }
+}
+
+function clearReadingTimer(): void {
+  if (cancelActiveDelay) {
+    const cancel = cancelActiveDelay;
+    cancelActiveDelay = null;
+    cancel();
+  }
+}
+
+function clearActiveDelay(): void {
+  if (activeTurnAbort) {
+    activeTurnAbort.abort();
+    activeTurnAbort = null;
+  }
+  clearReadingTimer();
+}
+
+function abortableDelay(ms: number, signal?: AbortSignal): Promise<boolean> {
+  if (signal?.aborted) return Promise.resolve(false);
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve(true);
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve(false);
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+function sleepForReading(ms: number, epoch: number): Promise<boolean> {
+  if (session.getEpoch() !== epoch || session.getWinnerId() !== null) {
+    return Promise.resolve(false);
+  }
+  clearReadingTimer();
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      if (cancelActiveDelay === cancel) cancelActiveDelay = null;
+      resolve(session.getEpoch() === epoch && session.getWinnerId() === null);
+    }, ms);
+    const cancel = () => {
+      clearTimeout(timer);
+      resolve(false);
+    };
+    cancelActiveDelay = cancel;
+  });
 }
 
 function triggerWave(attackerPlayerId: PlayerId, emotion: Emotion): void {
@@ -92,12 +143,13 @@ function enqueueTurn(
   processingQueue = processingQueue
     .then(async () => {
       if (session.getEpoch() !== scheduledEpoch || session.getWinnerId() !== null) return;
-      if (session.getPhase() === 'dodge') return;
+      if (session.getPhase() !== 'action') return;
       await runner(scheduledEpoch);
     })
     .catch((err) => {
       console.error('[Server] Turn processing error:', err);
       if (session.getEpoch() === scheduledEpoch) {
+        clearActiveDelay();
         session.setThinking(null);
         broadcastState();
       }
@@ -108,10 +160,12 @@ function enqueueTurn(
 function handlePickup(playerId: PlayerId, text: string, critRequested: boolean): void {
   enqueueTurn(playerId, async (epoch) => {
     const historyBeforeMessage = session.getRecentHistory();
+    const playersSnapshot = session.getState().players;
     const poemBonus = session.consumePoemBuff(playerId) ? 6 : 0;
     const critBonus = critRequested ? 4 : 0;
 
     session.addPlayerMessage(playerId, text);
+    const playerLine = session.setLastPlayerLine(playerId, text);
     session.setThinking(playerId);
     session.setBanner(
       critRequested
@@ -122,25 +176,60 @@ function handlePickup(playerId: PlayerId, text: string, critRequested: boolean):
     );
     broadcastState();
 
-    if (aiConfig.mode === 'demo') {
-      await new Promise((resolve) => setTimeout(resolve, 650));
+    const controller = new AbortController();
+    activeTurnAbort = controller;
+
+    const aiPromise = (async () => {
+      if (aiConfig.mode === 'demo') {
+        const ok = await abortableDelay(450, controller.signal);
+        if (!ok) {
+          return {
+            publicReply: '',
+            exclusiveThought: '',
+            sympathyDelta: 0,
+            emotion: 'neutral' as Emotion,
+          };
+        }
+      }
+      return generateNeuroMilfaResponse(
+        {
+          playerId,
+          message: text,
+          players: playersSnapshot,
+          history: historyBeforeMessage,
+          signal: controller.signal,
+        },
+        aiConfig,
+      );
+    })();
+
+    const [keepGoing, aiResult] = await Promise.all([
+      sleepForReading(playerLine.durationMs, epoch),
+      aiPromise,
+    ]);
+    if (activeTurnAbort === controller) activeTurnAbort = null;
+
+    if (!keepGoing || controller.signal.aborted || session.getEpoch() !== epoch || session.getWinnerId() !== null) {
+      return;
     }
 
-    if (session.getEpoch() !== epoch || session.getWinnerId() !== null) return;
-
-    const aiResult = await generateNeuroMilfaResponse(
-      {
+    if (aiResult.isErrorFallback && aiResult.errorMessage) {
+      session.setThinking(null);
+      session.setBanner(null);
+      session.applyAiOutcome(
         playerId,
-        message: text,
-        players: session.getState().players,
-        history: historyBeforeMessage,
-      },
-      aiConfig,
-    );
+        aiResult.publicReply,
+        aiResult.exclusiveThought,
+        aiResult.sympathyDelta,
+        aiResult.emotion,
+        { bonusDelta: poemBonus + critBonus, crit: critRequested || poemBonus > 0 },
+      );
+      broadcastState();
+      io.emit('error:notice', { message: aiResult.errorMessage });
+      return;
+    }
 
-    if (session.getEpoch() !== epoch || session.getWinnerId() !== null) return;
-
-    session.setThinking(null);
+    session.setReadingReply();
     const outcome = session.applyAiOutcome(
       playerId,
       aiResult.publicReply,
@@ -149,18 +238,15 @@ function handlePickup(playerId: PlayerId, text: string, critRequested: boolean):
       aiResult.emotion,
       { bonusDelta: poemBonus + critBonus, crit: critRequested || poemBonus > 0 },
     );
+    broadcastState();
 
-    if (aiResult.isErrorFallback && aiResult.errorMessage) {
-      broadcastState();
-      io.emit('error:notice', { message: aiResult.errorMessage });
-      return;
-    }
+    if (outcome.won) return;
 
-    if (!outcome.won) {
-      triggerWave(playerId, aiResult.emotion);
-    } else {
-      broadcastState();
-    }
+    const replyMs = session.getState().lastBubble?.durationMs ?? 2600;
+    const stillActive = await sleepForReading(replyMs, epoch);
+    if (!stillActive || session.getEpoch() !== epoch || session.getWinnerId() !== null) return;
+
+    triggerWave(playerId, aiResult.emotion);
   });
 }
 
@@ -173,8 +259,9 @@ function isItemId(v: unknown): v is ItemId {
 }
 
 function handleAct(playerId: PlayerId, actId: ActId, socketId: string): void {
-  enqueueTurn(playerId, async () => {
+  enqueueTurn(playerId, async (epoch) => {
     const player = session.getPlayer(playerId);
+    let playerActionText = '';
     let reply = '';
     let thought = '';
     let delta = 0;
@@ -184,18 +271,20 @@ function handleAct(playerId: PlayerId, actId: ActId, socketId: string): void {
     if (actId === 'compliment') {
       delta = 6 + Math.floor(Math.random() * 4);
       emotion = 'blush';
+      playerActionText = 'Сделал тёплый комплимент её глазам.';
       reply = `М-мм, ${player.name}, так и знала, что ты умеешь говорить красиво… Не зазнавайся только!`;
       thought = `Банально, но работает — ${player.name} попадает в сердечко.`;
       banner = `${player.name} использовал КОМПЛИМЕНТ (+${delta})`;
-      session.addPlayerMessage(playerId, '[ПРИЁМ: Комплимент] Сделал тёплый комплимент её глазам.');
+      session.addPlayerMessage(playerId, `[ПРИЁМ: Комплимент] ${playerActionText}`);
     } else if (actId === 'self_irony') {
       delta = 5 + Math.floor(Math.random() * 4);
       emotion = 'neutral';
       session.setCalmBuff(playerId, true);
+      playerActionText = 'Изящно пошутил над собой и разрядил обстановку.';
       reply = `Хаха, ${player.name}, мужчина с самоиронией — редкость! Ладно, ударю чуть нежнее.`;
       thought = `Улыбнуло. Пожалуй, ослаблю следующую атаку.`;
       banner = `САМОИРОНИЯ! Атака ослаблена (+${delta})`;
-      session.addPlayerMessage(playerId, '[ПРИЁМ: Самоирония] Изящно пошутил над собой и разрядил обстановку.');
+      session.addPlayerMessage(playerId, `[ПРИЁМ: Самоирония] ${playerActionText}`);
     } else if (actId === 'tease_rival') {
       if (!session.spendTp(playerId, 25)) {
         io.to(socketId).emit('error:notice', { message: 'Нужно 25 TP для приёма «Подколоть соперника»! Грейзи пули!' });
@@ -206,10 +295,11 @@ function handleAct(playerId: PlayerId, actId: ActId, socketId: string): void {
       session.adjustSympathy(target.id, -5);
       delta = 5;
       emotion = 'smug';
+      playerActionText = `Изящно уколол ${target.name} на глазах у всех.`;
       reply = `Ой, как коварно, ${player.name}! ${target.name} чуть побледнел — мне нравится эта драма!`;
       thought = `Интриги, скандалы… ${target.name} теряет позиции (−5), а я с интересом смотрю.`;
       banner = `${player.name} подколол ${target.name}! (−5 сопернику, +5 себе)`;
-      session.addPlayerMessage(playerId, `[ПРИЁМ: Подколоть] Изящно уколол ${target.name} на глазах у всех.`);
+      session.addPlayerMessage(playerId, `[ПРИЁМ: Подколоть] ${playerActionText}`);
     } else if (actId === 'deep_gaze') {
       if (!session.spendTp(playerId, 50)) {
         io.to(socketId).emit('error:notice', { message: 'Нужно 50 TP для приёма «Взгляд в глаза»! Грейзи пули!' });
@@ -217,19 +307,31 @@ function handleAct(playerId: PlayerId, actId: ActId, socketId: string): void {
       }
       delta = 14;
       emotion = 'blush';
+      playerActionText = 'Уверенно поймал её взгляд и улыбнулся.';
       reply = `П-постой, ${player.name}… не смотри так прямо! У меня же процессор перегреется!`;
       thought = `Чёрт… этот взгляд бьёт прямо в ядро. Держись, НЕЙРО.МИЛФА!`;
       banner = `КРИТИЧЕСКИЙ ВЗГЛЯД! ${player.name} (+14)`;
-      session.addPlayerMessage(playerId, '[ПРИЁМ: Взгляд в глаза] Уверенно поймал её взгляд и улыбнулся.');
+      session.addPlayerMessage(playerId, `[ПРИЁМ: Взгляд в глаза] ${playerActionText}`);
     }
 
+    const playerLine = session.setLastPlayerLine(playerId, playerActionText);
+    session.setThinking(playerId);
     session.setBanner(banner);
+    broadcastState();
+
+    const showReply = await sleepForReading(playerLine.durationMs, epoch);
+    if (!showReply || session.getEpoch() !== epoch || session.getWinnerId() !== null) return;
+
+    session.setReadingReply();
     const outcome = session.applyAiOutcome(playerId, reply, thought, delta, emotion, { skipClampBase: true, crit: actId === 'deep_gaze' });
-    if (!outcome.won) {
-      triggerWave(playerId, emotion);
-    } else {
-      broadcastState();
-    }
+    broadcastState();
+    if (outcome.won) return;
+
+    const replyMs = session.getState().lastBubble?.durationMs ?? 2600;
+    const stillActive = await sleepForReading(replyMs, epoch);
+    if (!stillActive || session.getEpoch() !== epoch || session.getWinnerId() !== null) return;
+
+    triggerWave(playerId, emotion);
   });
 }
 
@@ -256,10 +358,23 @@ function handleItem(playerId: PlayerId, itemId: ItemId, socketId: string): void 
 }
 
 function handleKiss(playerId: PlayerId): void {
-  enqueueTurn(playerId, async () => {
+  enqueueTurn(playerId, async (epoch) => {
     const player = session.getPlayer(playerId);
-    if (player.sympathy >= 85 && player.hp >= 50) {
-      session.addPlayerMessage(playerId, '[ПОЦЕЛУЙ] Рискнул шагнуть ближе и попросил поцелуй…');
+    const isSuccess = player.sympathy >= 85 && player.hp >= 50;
+    const actionText = isSuccess
+      ? 'Рискнул шагнуть ближе и попросил поцелуй…'
+      : 'Попытался выпросить поцелуй!';
+
+    session.addPlayerMessage(playerId, `[ПОЦЕЛУЙ] ${actionText}`);
+    const playerLine = session.setLastPlayerLine(playerId, actionText);
+    session.setThinking(playerId);
+    broadcastState();
+
+    const showReply = await sleepForReading(playerLine.durationMs, epoch);
+    if (!showReply || session.getEpoch() !== epoch || session.getWinnerId() !== null) return;
+
+    if (isSuccess) {
+      session.setReadingReply();
       session.setBanner(`${player.name} ПОКОРИЛ НЕЙРО.МИЛФУ! 💋`);
       const needed = 100 - player.sympathy;
       session.applyAiOutcome(
@@ -279,7 +394,7 @@ function handleKiss(playerId: PlayerId): void {
       player.sympathy >= 85
         ? `Смело, ${player.name}, но ты едва стоишь на ногах! Сначала восстанови дух (HP ≥ 50)!`
         : `Ой, ${player.name}, торопишься! Для поцелуя нужно хотя бы +85 симпатии! Получай залп!`;
-    session.addPlayerMessage(playerId, '[ПОЦЕЛУЙ] Попытался выпросить поцелуй!');
+    session.setReadingReply();
     session.setBanner(player.sympathy >= 85 ? 'НУЖНО HP ≥ 50!' : 'РАНО ДЛЯ ПОЦЕЛУЯ! (нужно +85)');
     session.applyAiOutcome(
       playerId,
@@ -289,6 +404,12 @@ function handleKiss(playerId: PlayerId): void {
       'angry',
       { skipClampBase: true },
     );
+    broadcastState();
+
+    const replyMs = session.getState().lastBubble?.durationMs ?? 2600;
+    const stillActive = await sleepForReading(replyMs, epoch);
+    if (!stillActive || session.getEpoch() !== epoch || session.getWinnerId() !== null) return;
+
     triggerWave(playerId, 'angry');
   });
 }
@@ -393,6 +514,7 @@ io.on('connection', (socket) => {
   });
 
   socket.on('game:reset', () => {
+    clearActiveDelay();
     clearWaveTimer();
     lastHitAt.clear();
     lastGrazeAt.clear();

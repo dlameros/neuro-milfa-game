@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ActionMenu } from './components/ActionMenu';
+import { FloatingTextOverlay } from './components/FloatingTextOverlay';
 import { NeuroAvatar } from './components/NeuroAvatar';
 import { PartyHud } from './components/PartyHud';
 import { BulletArena } from './game/BulletArena';
@@ -73,19 +74,19 @@ export default function App() {
   const [shakeKey, setShakeKey] = useState(0);
 
   const hasSyncedRef = useRef(false);
-  const lastBubbleTsRef = useRef<number | null>(null);
+  const lastBubbleIdRef = useRef<string | null>(null);
   const lastCleanBannerRef = useRef<string | null>(null);
   const prevWinnerIdRef = useRef<PlayerId | null>(null);
   const prevPhaseRef = useRef<string | null>(null);
   const prevKnockedOutRef = useRef(false);
 
   const [typedCount, setTypedCount] = useState(0);
-  const typedForTsRef = useRef<number | null>(null);
+  const typedForTsRef = useRef<string | null>(null);
   const typewriterTimerRef = useRef<number | null>(null);
 
   const lastBubble = state?.lastBubble ?? null;
   const fullBubbleText = lastBubble?.text ?? '';
-  const bubbleTimestamp = lastBubble?.timestamp ?? null;
+  const bubbleId = lastBubble?.id ?? null;
   const bubbleEmotion: Emotion = lastBubble?.emotion ?? state?.emotion ?? 'neutral';
 
   // Unlock Web Audio API + start battle music strictly after first valid user gesture
@@ -114,7 +115,7 @@ export default function App() {
   useEffect(() => {
     if (!state) return;
 
-    const nextBubbleTs = state.lastBubble?.timestamp ?? null;
+    const nextBubbleId = state.lastBubble?.id ?? null;
     const nextBanner = state.bannerText ?? null;
     const nextWinner = state.winnerId ?? null;
     const nextPhase = state.phase;
@@ -122,7 +123,7 @@ export default function App() {
 
     if (!hasSyncedRef.current) {
       hasSyncedRef.current = true;
-      lastBubbleTsRef.current = nextBubbleTs;
+      lastBubbleIdRef.current = nextBubbleId;
       lastCleanBannerRef.current =
         nextBanner && nextBanner.startsWith('БЕЗ ЦАРАПИН') ? nextBanner : null;
       prevWinnerIdRef.current = nextWinner;
@@ -131,10 +132,10 @@ export default function App() {
       return;
     }
 
-    if (nextBubbleTs !== null && nextBubbleTs !== lastBubbleTsRef.current) {
+    if (nextBubbleId !== null && nextBubbleId !== lastBubbleIdRef.current) {
       setShakeKey((k) => k + 1);
     }
-    lastBubbleTsRef.current = nextBubbleTs;
+    lastBubbleIdRef.current = nextBubbleId;
 
     if (nextPhase === 'dodge' && prevPhaseRef.current !== 'dodge') {
       sound.playWaveStart();
@@ -167,14 +168,14 @@ export default function App() {
       typewriterTimerRef.current = null;
     }
 
-    if (!lastBubble || bubbleTimestamp === null) {
+    if (!lastBubble || bubbleId === null) {
       typedForTsRef.current = null;
       setTypedCount(0);
       return;
     }
 
-    if (typedForTsRef.current === bubbleTimestamp) return;
-    typedForTsRef.current = bubbleTimestamp;
+    if (typedForTsRef.current === bubbleId) return;
+    typedForTsRef.current = bubbleId;
 
     const text = lastBubble.text;
     const emotionForBlip = lastBubble.emotion;
@@ -206,7 +207,7 @@ export default function App() {
         typewriterTimerRef.current = null;
       }
     };
-  }, [bubbleTimestamp, lastBubble?.text, lastBubble?.emotion]);
+  }, [bubbleId, lastBubble?.text, lastBubble?.emotion]);
 
   const handleSkipTypewriter = () => {
     if (typewriterTimerRef.current !== null) {
@@ -458,8 +459,8 @@ export default function App() {
           </div>
         </section>
 
-        {/* Center Action / Dodge / Victory Slot */}
-        <section className="flex shrink-0 flex-1 flex-col items-center justify-center py-0.5">
+        {/* Center Action / Floating Text / Dodge / Victory Slot */}
+        <section className="relative flex min-h-[120px] shrink-0 flex-1 flex-col items-center justify-center py-0.5">
           {phase === 'dodge' && state?.activeWave ? (
             <div className="w-full">
               <BulletArena
@@ -489,6 +490,12 @@ export default function App() {
                 Сыграть ещё
               </button>
             </div>
+          ) : phase === 'thinking' ? (
+            bannerText ? (
+              <p className="absolute bottom-1 left-0 right-0 text-center font-pixel text-[9px] uppercase tracking-wider text-amber-300">
+                {bannerText}
+              </p>
+            ) : null
           ) : (
             <p
               className={`text-center text-sm tracking-wide ${
@@ -498,6 +505,12 @@ export default function App() {
               {bannerText ? `* ${bannerText}` : '* Выбери действие.'}
             </p>
           )}
+          <FloatingTextOverlay
+            ready={state !== null}
+            visible={phase === 'thinking'}
+            lastPlayerLine={state?.lastPlayerLine ?? null}
+            lastBubble={state?.lastBubble ?? null}
+          />
         </section>
 
         {/* Big Pixel Party HUD & Command Dock */}

@@ -43,7 +43,17 @@ export interface ActiveWave {
   attackerPlayerId: PlayerId;
 }
 
+export interface LastPlayerLine {
+  id: string;
+  playerId: PlayerId;
+  playerName: string;
+  text: string;
+  durationMs: number;
+  timestamp: number;
+}
+
 export interface LastBubble {
+  id: string;
   text: string;
   thought: string;
   targetPlayerId: PlayerId;
@@ -51,6 +61,7 @@ export interface LastBubble {
   delta: number;
   crit: boolean;
   emotion: Emotion;
+  durationMs: number;
   timestamp: number;
 }
 
@@ -101,6 +112,7 @@ export interface GameState {
   phase: BattlePhase;
   emotion: Emotion;
   activeWave: ActiveWave | null;
+  lastPlayerLine: LastPlayerLine | null;
   lastBubble: LastBubble | null;
   bannerText: string | null;
 }

@@ -7,6 +7,7 @@ import {
   GameState,
   ItemId,
   LastBubble,
+  LastPlayerLine,
   PlayerId,
   PlayerState,
   WavePattern,
@@ -30,6 +31,10 @@ export function isPlayerId(value: unknown): value is PlayerId {
 
 export function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
+}
+
+export function computeReadingDurationMs(text: string): number {
+  return Math.round(clamp(1400 + text.length * 48, 1800, 5200));
 }
 
 export function isEmotion(value: unknown): value is Emotion {
@@ -108,6 +113,7 @@ export class GameSession {
   private phase: BattlePhase = 'action';
   private emotion: Emotion = 'neutral';
   private activeWave: ActiveWave | null = null;
+  private lastPlayerLine: LastPlayerLine | null = null;
   private lastBubble: LastBubble | null = null;
   private bannerText: string | null = null;
   private readonly socketMap = new Map<string, PlayerId>();
@@ -138,6 +144,7 @@ export class GameSession {
       phase: this.phase,
       emotion: this.emotion,
       activeWave: this.activeWave ? { ...this.activeWave } : null,
+      lastPlayerLine: this.lastPlayerLine ? { ...this.lastPlayerLine } : null,
       lastBubble: this.lastBubble ? { ...this.lastBubble } : null,
       bannerText: this.bannerText,
     };
@@ -230,6 +237,27 @@ export class GameSession {
     } else if (this.winnerId === null && this.activeWave === null) {
       this.phase = 'action';
     }
+  }
+
+  setReadingReply(): void {
+    this.isThinking = false;
+    this.thinkingForPlayerId = null;
+    if (this.winnerId === null && this.activeWave === null) {
+      this.phase = 'thinking';
+    }
+  }
+
+  setLastPlayerLine(playerId: PlayerId, text: string): LastPlayerLine {
+    const line: LastPlayerLine = {
+      id: randomUUID(),
+      playerId,
+      playerName: this.players[playerId].name,
+      text,
+      durationMs: computeReadingDurationMs(text),
+      timestamp: Date.now(),
+    };
+    this.lastPlayerLine = line;
+    return line;
   }
 
   consumePoemBuff(playerId: PlayerId): boolean {
@@ -330,6 +358,7 @@ export class GameSession {
     });
 
     this.lastBubble = {
+      id: randomUUID(),
       text: publicReply,
       thought: exclusiveThought,
       targetPlayerId: playerId,
@@ -337,6 +366,7 @@ export class GameSession {
       delta: totalDelta,
       crit: Boolean(options?.crit),
       emotion,
+      durationMs: computeReadingDurationMs(publicReply),
       timestamp: now,
     };
 
@@ -484,6 +514,7 @@ export class GameSession {
     this.phase = 'action';
     this.emotion = 'neutral';
     this.activeWave = null;
+    this.lastPlayerLine = null;
     this.lastBubble = null;
     this.bannerText = 'Новый раунд! Покажи свой шарм.';
     this.epoch += 1;

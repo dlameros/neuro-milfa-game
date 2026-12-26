@@ -40,6 +40,7 @@ interface GenerateInput {
   message: string;
   players: Record<PlayerId, PlayerState>;
   history: ChatMessage[];
+  signal?: AbortSignal;
 }
 
 export async function generateNeuroMilfaResponse(
@@ -93,7 +94,9 @@ async function callGroqApi(input: GenerateInput, config: AiConfig): Promise<Neur
           { role: 'user', content: userPrompt },
         ],
       }),
-      signal: AbortSignal.timeout(15000),
+      signal: input.signal
+        ? AbortSignal.any([input.signal, AbortSignal.timeout(15000)])
+        : AbortSignal.timeout(15000),
     });
 
     if (!response.ok) {
@@ -111,6 +114,14 @@ async function callGroqApi(input: GenerateInput, config: AiConfig): Promise<Neur
 
     return parseAiJson(rawContent);
   } catch (err) {
+    if (input.signal?.aborted) {
+      return {
+        publicReply: '',
+        exclusiveThought: '',
+        sympathyDelta: 0,
+        emotion: 'neutral',
+      };
+    }
     const message = err instanceof Error ? err.message : 'Неизвестная ошибка Groq API';
     console.error('[AI] Groq request failed:', message);
     return {
